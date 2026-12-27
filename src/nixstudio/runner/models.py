@@ -29,6 +29,7 @@ class RunRequest:
     json_output: bool = False
     timeout: float | None = None
     nixpkgs: str = ""  # where <nixpkgs> resolves to; empty leaves the machine's NIX_PATH
+    fetch_only: bool = False  # internal: resolve a pinned nixpkgs path before running a cell
 
 
 @dataclass(frozen=True, slots=True)

@@ -308,7 +308,7 @@ class RunnerService:
         if not locked:
             return await self._execute(adapter, request, limits, emit)
         async with adapter.held() if isinstance(adapter, HoldingRunner) else nullcontext():
-            fetch = RunRequest("<nixpkgs>", nixpkgs=request.nixpkgs)
+            fetch = RunRequest("<nixpkgs>", nixpkgs=request.nixpkgs, fetch_only=True)
             # the caps are there for user code, and none runs here; what Nix keeps of a nixpkgs
             # can be larger than any file a cell is allowed to write
             budget = Limits(self._config.fetch_timeout, limits.max_output_bytes)

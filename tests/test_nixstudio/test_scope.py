@@ -213,7 +213,7 @@ class Adapter:
         return True
 
     async def run(self, request, limits: Limits):
-        self.seen.append((request.code, request.nixpkgs, limits.timeout))
+        self.seen.append((request.code, request.nixpkgs, limits.timeout, request.fetch_only))
         self.file_caps = [*getattr(self, "file_caps", []), limits.max_file_bytes]
         code = self.fetch_code if request.code == "<nixpkgs>" else 0
         return Execution(self.name, "cmd", "ok", "boom" if code else "", code)
@@ -235,7 +235,10 @@ def run_locked(adapter, request):
 def test_the_download_has_its_own_budget_and_the_cell_keeps_the_usual_one():
     adapter = Adapter()
     assert run_locked(adapter, RunRequest("hello", nixpkgs=URL)).ok
-    assert adapter.seen == [("<nixpkgs>", URL, 300.0), ("hello", URL, 10.0)]
+    assert adapter.seen == [
+        ("<nixpkgs>", URL, 300.0, True),
+        ("hello", URL, 10.0, False),
+    ]
     assert adapter.file_caps == [0, 64 * 1024 * 1024]  # uncapped download, capped cell
 
 
@@ -249,7 +252,7 @@ def test_a_failed_download_is_reported_and_the_cell_does_not_run():
 def test_an_unlocked_cell_fetches_nothing():
     adapter = Adapter()
     run_locked(adapter, RunRequest("hello"))
-    assert [code for code, _, _ in adapter.seen] == ["hello"]
+    assert [code for code, _, _, _ in adapter.seen] == ["hello"]
 
 
 @pytest.mark.skipif(os.name != "posix", reason="needs a shell script")

@@ -160,6 +160,7 @@ class CellOut(BaseModel):
     outputs: list[OutputOut]
     last_run: LastRunOut | None
     metadata: dict[str, Any]
+    stale: bool = Field(description="The saved output was made from older inputs.")
 
 
 class NotebookOut(BaseModel):
@@ -194,6 +195,7 @@ class ChangeOut(BaseModel):
     revision: int = Field(description="The notebook's revision after the change.")
     updated_at: float
     cell: CellOut | None
+    stale: list[str] = Field(description="Cells whose saved output is now out of date.")
 
 
 class CellRunOut(BaseModel):

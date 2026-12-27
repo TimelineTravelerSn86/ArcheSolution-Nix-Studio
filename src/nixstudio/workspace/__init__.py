@@ -1,7 +1,15 @@
 """Real per-user Nix workspaces."""
 
 from nixstudio.workspace.api import WorkspaceApi
+from nixstudio.workspace.errors import LimitError, ServerFullError
 from nixstudio.workspace.protocols import WorkspaceProtocol
-from nixstudio.workspace.service import DockerSandbox, LimitError, acting_user
+from nixstudio.workspace.service import DockerSandbox, acting_user
 
-__all__ = ["DockerSandbox", "LimitError", "WorkspaceApi", "WorkspaceProtocol", "acting_user"]
+__all__ = [
+    "DockerSandbox",
+    "LimitError",
+    "ServerFullError",
+    "WorkspaceApi",
+    "WorkspaceProtocol",
+    "acting_user",
+]

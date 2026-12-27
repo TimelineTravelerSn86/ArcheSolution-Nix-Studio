@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "generation": "5cbad3bfrjfx2m660bj06wi4ffin6y0j-arche",
+  "generation": "wkqwy4wa15d0560l6j5b1qmv59jliz6b-arche",
   "extensions": {
     "arche.ext.database": {
       "module": "arche.ext.database",
@@ -134,7 +134,7 @@
     },
     "nixstudio.notebooks": {
       "module": "nixstudio.notebooks",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "provides": ["nixstudio.notebooks.protocols:NotebooksProtocol"],
       "requires": ["arche.ext.database.protocols:DatabaseProtocol"],
       "optional": [
@@ -150,7 +150,7 @@
     },
     "nixstudio.runner": {
       "module": "nixstudio.runner",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "provides": ["nixstudio.runner.protocols:RunnerProtocol"],
       "optional": [
         "arche.logging.protocols:LoggerProtocol",
@@ -163,7 +163,7 @@
     },
     "nixstudio.scope": {
       "module": "nixstudio.scope",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "provides": ["nixstudio.scope.protocols:ScopeProtocol"],
       "optional": ["nixstudio.scope.protocols:ScopeSettings"]
     },
@@ -180,7 +180,7 @@
     },
     "nixstudio.workspace": {
       "module": "nixstudio.workspace",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "provides": ["nixstudio.workspace.protocols:WorkspaceProtocol"],
       "optional": ["nixstudio.workspace.protocols:WorkspaceSettings"]
     }
@@ -1174,6 +1174,7 @@
       "runner_cpu_factor": {"kind": "property", "returns": "float"},
       "runner_fetch_timeout": {"kind": "property", "returns": "float"},
       "runner_file_limit_mb": {"kind": "property", "returns": "int"},
+      "runner_kept_pins": {"kind": "property", "returns": "int"},
       "runner_max_code_bytes": {"kind": "property", "returns": "int"},
       "runner_max_output_bytes": {"kind": "property", "returns": "int"},
       "runner_max_timeout": {"kind": "property", "returns": "float"},
@@ -1195,6 +1196,16 @@
           {"name": "target", "kind": "either", "type": "int"}
         ],
         "returns": "Program"
+      },
+      "locked": {
+        "kind": "method",
+        "parameters": [{"name": "sources", "kind": "either", "type": "Sequence[Source]"}],
+        "returns": "str"
+      },
+      "meanings": {
+        "kind": "method",
+        "parameters": [{"name": "sources", "kind": "either", "type": "Sequence[Source]"}],
+        "returns": "Mapping[int, str]"
       }
     },
     "nixstudio.scope.protocols:ScopeSettings": {
@@ -1323,7 +1334,8 @@
         "kind": "async method",
         "parameters": [
           {"name": "owner", "kind": "either", "type": "str"},
-          {"name": "box", "kind": "either", "type": "str"}
+          {"name": "box", "kind": "either", "type": "str"},
+          {"name": "nixpkgs", "kind": "either", "default": true, "type": "str"}
         ],
         "returns": "Any"
       },
@@ -1755,6 +1767,7 @@
     "runner_cpu_factor": {"owner": "nixstudio.runner", "default": 4.0},
     "runner_fetch_timeout": {"owner": "nixstudio.runner", "default": 300.0},
     "runner_file_limit_mb": {"owner": "nixstudio.runner", "default": 64},
+    "runner_kept_pins": {"owner": "nixstudio.runner", "default": 3},
     "runner_max_code_bytes": {"owner": "nixstudio.runner", "default": 65536},
     "runner_max_output_bytes": {"owner": "nixstudio.runner", "default": 262144},
     "runner_max_timeout": {"owner": "nixstudio.runner", "default": 60.0},

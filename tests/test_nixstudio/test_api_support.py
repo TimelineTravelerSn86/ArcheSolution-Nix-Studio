@@ -48,7 +48,12 @@ def test_a_page_lists_its_items_as_plain_data_with_the_paging_numbers():
 
 
 def test_a_change_carries_the_revision_and_the_cell_if_any():
-    assert change_dict(Change(4, 9.0)) == {"revision": 4, "updated_at": 9.0, "cell": None}
+    assert change_dict(Change(4, 9.0)) == {
+        "revision": 4,
+        "updated_at": 9.0,
+        "cell": None,
+        "stale": [],
+    }
     assert change_dict(Change(4, 9.0, cell()))["cell"]["source"] == "1 + 1"
 
 
@@ -77,6 +82,7 @@ def test_a_cell_exposes_last_run_with_a_derived_ok_flag():
             "timed_out",
             "truncated",
             "ran_at",
+            "fingerprint",
             "ok",
         }
     )

@@ -42,13 +42,14 @@ class LastRun:
     timed_out: bool
     truncated: bool
     ran_at: float
+    fingerprint: str = ""  # of what was run; empty for runs saved before it was recorded
 
     @property
     def ok(self) -> bool:
         return self.exit_code == 0 and not self.timed_out
 
     @classmethod
-    def from_execution(cls, execution: Execution, ran_at: float) -> LastRun:
+    def from_execution(cls, execution: Execution, ran_at: float, fingerprint: str = "") -> LastRun:
         return cls(
             execution.runner,
             execution.command,
@@ -57,6 +58,7 @@ class LastRun:
             execution.timed_out,
             execution.truncated,
             ran_at,
+            fingerprint,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -74,6 +76,7 @@ class Cell:
     outputs: tuple[Output, ...] = ()
     last_run: LastRun | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    stale: bool = False  # worked out when read, never stored: the output is from older inputs
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -86,6 +89,7 @@ class Cell:
             "outputs": [{"stream": o.stream, "text": o.text} for o in self.outputs],
             "last_run": self.last_run.to_dict() if self.last_run else None,
             "metadata": dict(self.metadata),
+            "stale": self.stale,
         }
 
 
@@ -222,6 +226,7 @@ class Change:
     revision: int
     updated_at: float
     cell: Cell | None = None
+    stale: tuple[str, ...] = ()  # every cell whose saved output is now out of date
 
 
 @dataclass(frozen=True, slots=True)

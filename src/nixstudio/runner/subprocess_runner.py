@@ -33,7 +33,18 @@ from collections.abc import Callable, Mapping
 from nixstudio.runner import confine, sandbox
 from nixstudio.runner.errors import RunnerUnavailableError
 from nixstudio.runner.events import Emit
-from nixstudio.runner.models import CellKind, EvalMode, Execution, Limits, RunRequest
+from nixstudio.runner.models import (
+    CellKind,
+    EvalMode,
+    Execution,
+    KeptOutput,
+    Limits,
+    RunRequest,
+    expression_argv,
+    flake_registry,
+    own_error,
+    summarised,
+)
 from nixstudio.runner.properties import RunnerConfig
 
 _KEPT_VARIABLES = frozenset({"PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "SSL_CERT_FILE"})
@@ -55,38 +66,62 @@ def kept_cache(path: str) -> str:
     return folder
 
 
-class _Capture:
-    """Collects one stream up to ``limit`` bytes, then keeps draining and discarding.
+def _pinned_shell(nixpkgs: str, workdir: str) -> dict[str, str]:
+    """The environment that makes ``<nixpkgs>`` and ``nixpkgs#...`` the locked one."""
+    folder = os.path.join(workdir, "nix-conf")
+    os.makedirs(folder, exist_ok=True)
+    with contextlib.suppress(OSError):
+        shutil.copy("/etc/nix/nix.conf", folder)
+    with open(os.path.join(folder, "registry.json"), "w", encoding="utf-8") as registry:
+        registry.write(flake_registry(nixpkgs))
+    return {"NIX_PATH": f"nixpkgs={nixpkgs}", "NIX_CONF_DIR": folder}
 
-    With ``emit`` it also reports each kept chunk as text while the process runs. Bytes are
-    decoded incrementally, so a character split across two reads is not mangled."""
+
+def _remember(record: str, used: str, keep: int) -> list[str]:
+    """Put ``used`` last in the record of pins; returns those that no longer fit."""
+    try:
+        with open(record, encoding="utf-8") as file:
+            pins = [line for line in file.read().splitlines() if line and line != used]
+    except FileNotFoundError:
+        pins = []
+    pins.append(used)
+    with open(record, "w", encoding="utf-8") as file:
+        file.write("\n".join(pins[-keep:]) + "\n")
+    return pins[:-keep]
+
+
+class _Capture:
+    """Collects one stream within ``limit`` bytes (of stderr, both ends), draining the rest.
+
+    With ``emit`` it also reports the beginning while the process runs, and the end once it is
+    over. Bytes are decoded incrementally, so a character split across two reads is not
+    mangled."""
 
     def __init__(self, limit: int, name: str = "", emit: Emit | None = None) -> None:
         self.limit = limit
         self.name = name
         self.emit = emit
-        self.data = bytearray()
-        self.truncated = False
+        self.kept = KeptOutput(limit, ends=name == "stderr")
 
     async def read(self, stream: asyncio.StreamReader) -> None:
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         while chunk := await stream.read(65_536):
-            room = self.limit - len(self.data)
-            kept = chunk[:room] if room > 0 else b""
-            self.data += kept
-            if len(chunk) > room:
-                self.truncated = True
-            if self.emit is not None and kept:
-                self._send(decoder.decode(kept))
+            first = self.kept.add(chunk)
+            if self.emit is not None and first:
+                self._send(decoder.decode(first))
         if self.emit is not None:
-            self._send(decoder.decode(b"", final=True))  # a character cut off by the limit
+            self._send(decoder.decode(self.kept.rest(), final=True))
 
     def _send(self, text: str) -> None:
         if text and self.emit is not None:
             self.emit(self.name, text)
 
+    @property
+    def truncated(self) -> bool:
+        return self.kept.truncated
+
     def text(self) -> str:
-        return bytes(self.data).decode("utf-8", errors="replace")
+        return self.kept.text()
 
 
 def _kill_group(process: asyncio.subprocess.Process) -> None:
@@ -111,6 +146,7 @@ class SubprocessRunner:
         self._resolve_sandbox = resolve_sandbox
         self._verdict: sandbox.Verdict | None = None
         self._verdict_for: tuple[object, ...] = ()
+        self._retiring = asyncio.Lock()
 
     # -- Runner ---------------------------------------------------------------------
     def available(self, kind: CellKind) -> bool:
@@ -171,6 +207,8 @@ class SubprocessRunner:
             confine.adjust_environment(environment, caps)
             if request.nixpkgs:  # HOME is thrown away, and with it what Nix had already fetched
                 environment["XDG_CACHE_HOME"] = kept_cache(self._config.nix_cache)
+                if request.kind is CellKind.BASH:
+                    environment.update(_pinned_shell(request.nixpkgs, workdir))
             if confined:
                 assert self._verdict is not None and self._verdict.sandbox is not None
                 argv = self._verdict.sandbox.command(argv, workdir)
@@ -186,8 +224,13 @@ class SubprocessRunner:
                 )
             except (FileNotFoundError, PermissionError) as exc:
                 raise RunnerUnavailableError(f"cannot start {configured!r}: {exc}") from exc
-            out, err, timed_out = await self._supervise(process, limits, emit)
+            brief = summarised(request)
+            out, err, timed_out = await self._supervise(process, limits, emit, hold_errors=brief)
         stderr = err.text()
+        if brief:
+            stderr = own_error(stderr)
+            if emit is not None and stderr:
+                emit("stderr", stderr)
         if note := confine.explain(process.returncode, caps, sandboxed=confined):
             stderr += ("" if not stderr or stderr.endswith("\n") else "\n") + note
             if emit is not None:
@@ -222,10 +265,35 @@ class SubprocessRunner:
         lock = ["-I", f"nixpkgs={request.nixpkgs}"] if request.nixpkgs else []
         head = [*flags, *extra, *lock]
         command = " ".join([shlex.quote(configured), *map(shlex.quote, head), "--expr", "<code>"])
-        return [binary, *head, "--expr", request.code], command
+        return [binary, *head, *expression_argv(request, "--expr")], command
+
+    async def retire(self, used: str, keep: int) -> None:
+        folder = kept_cache(self._config.nix_cache)
+        record = os.path.join(folder, "pins")
+        async with self._retiring:
+            old = await asyncio.to_thread(_remember, record, used, keep)
+            store = self._which("nix-store")
+            for path in old:
+                if store is None:
+                    break
+                process = await asyncio.create_subprocess_exec(
+                    store,
+                    "--delete",
+                    path,  # refused by Nix, and so left alone, while anything still uses it
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                await process.wait()
+            if old:  # newer versions of Nix also keep a copy of each download in the cache
+                shutil.rmtree(os.path.join(folder, "nix", "tarball-cache"), ignore_errors=True)
 
     async def _supervise(
-        self, process: asyncio.subprocess.Process, limits: Limits, emit: Emit | None = None
+        self,
+        process: asyncio.subprocess.Process,
+        limits: Limits,
+        emit: Emit | None = None,
+        *,
+        hold_errors: bool = False,
     ) -> tuple[_Capture, _Capture, bool]:
         """Wait for the process within ``limits.timeout``, collecting its output.
 
@@ -236,7 +304,7 @@ class SubprocessRunner:
         """
         assert process.stdout is not None and process.stderr is not None
         out = _Capture(limits.max_output_bytes, "stdout", emit)
-        err = _Capture(limits.max_output_bytes, "stderr", emit)
+        err = _Capture(limits.max_output_bytes, "stderr", None if hold_errors else emit)
         readers = [
             asyncio.ensure_future(out.read(process.stdout)),
             asyncio.ensure_future(err.read(process.stderr)),

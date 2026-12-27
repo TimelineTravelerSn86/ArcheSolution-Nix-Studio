@@ -24,6 +24,7 @@ from nixstudio.runner.models import (
     CellKind,
     EvalMode,
     Execution,
+    KeptOutput,
     Limits,
     RunnerStatus,
     RunRequest,
@@ -31,6 +32,7 @@ from nixstudio.runner.models import (
 from nixstudio.runner.properties import RunnerConfig
 from nixstudio.runner.protocols import (
     HoldingRunner,
+    RetiringRunner,
     Runner,
     RunnerProtocol,
     RunnerSettings,
@@ -49,7 +51,9 @@ __all__ = [
     "EvalMode",
     "Execution",
     "HoldingRunner",
+    "KeptOutput",
     "Limits",
+    "RetiringRunner",
     "RunEvent",
     "RunFinished",
     "RunOutput",

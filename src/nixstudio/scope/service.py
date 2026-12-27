@@ -11,6 +11,7 @@ it read, so the same text inside a Nix string is never mistaken for one.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Sequence
 
@@ -61,6 +62,12 @@ def _commit(sources: Sequence[Source]) -> str:
     return chosen[0] if chosen else ""
 
 
+def _framed(text: str) -> bytes:
+    """``text`` with its length, so that two parts cannot be read as one."""
+    data = text.encode("utf-8", errors="surrogatepass")
+    return f"{len(data)}:".encode() + data
+
+
 class ScopeService:
     def __init__(self, config: ScopeConfig) -> None:
         self._config = config
@@ -69,12 +76,31 @@ class ScopeService:
     def enabled(self) -> bool:
         return self._config.enabled
 
+    def locked(self, sources: Sequence[Source]) -> str:
+        """Where the notebook's ``<nixpkgs>`` is fetched from; empty when it locks none."""
+        commit = _commit(sources) if self.enabled else ""
+        return self._config.nixpkgs_url.replace("{rev}", commit) if commit else ""
+
+    def meanings(self, sources: Sequence[Source]) -> dict[int, str]:
+        """A digest per cell of what its result depends on: the lock, the definitions above it
+        and its own code. It changes exactly when the program composed for the cell would, and
+        is worked out in one pass over the notebook."""
+        lock = self.locked(sources)
+        above = hashlib.sha256(_framed(lock))
+        found = {}
+        for source in sources:
+            own = above.copy()
+            own.update(_framed(source.code))
+            found[source.number] = own.hexdigest()[:16]
+            if self.enabled and _BINDING.match(source.code):
+                above.update(_framed(source.code))
+        return found
+
     def compose(self, sources: Sequence[Source], target: int) -> Program:
         cell = next(source for source in sources if source.number == target)
         if not self.enabled:
             return Program(cell.code)
-        commit = _commit(sources)
-        url = self._config.nixpkgs_url.replace("{rev}", commit) if commit else ""
+        url = self.locked(sources)
         above = [
             source for source in sources if source.number < target and _BINDING.match(source.code)
         ]

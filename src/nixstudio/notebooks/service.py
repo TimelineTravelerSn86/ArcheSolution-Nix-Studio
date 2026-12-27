@@ -13,10 +13,12 @@ running cells never conflicts with editing them.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import re
 import secrets
 import time
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import replace
 from typing import Any
@@ -69,6 +71,7 @@ from nixstudio.runner import (
     CellKind,
     EvalMode,
     Execution,
+    KeptOutput,
     RunEvent,
     RunnerDisabledError,
     RunnerProtocol,
@@ -77,6 +80,7 @@ from nixstudio.runner import (
     RunStarted,
     replay,
 )
+from nixstudio.scope.errors import ScopeError
 from nixstudio.scope.models import Program, Source
 from nixstudio.scope.protocols import ScopeProtocol
 
@@ -164,14 +168,14 @@ class NotebookService:
         notebook = self._build(owner, NotebookDraft(title, tuple(cells), tuple(tags)), "Untitled")
         await self._persist_new(notebook)
         self._log.info("notebook created", notebook=notebook.id, owner=owner, cells=len(cells))
-        return notebook
+        return self._marked(notebook)
 
     async def get(self, owner: str, notebook_id: str) -> Notebook:
         _, store = self._storage()
         notebook = await self._io(store.load, owner, notebook_id)
         if notebook is None:
             raise NotebookNotFoundError(f"no notebook {notebook_id!r}")
-        return notebook  # type: ignore[no-any-return]
+        return self._marked(notebook)
 
     async def list(
         self,
@@ -273,7 +277,7 @@ class NotebookService:
 
         copy: Notebook = await self._io(unit)
         self._log.info("notebook duplicated", source=notebook_id, notebook=copy.id, owner=owner)
-        return copy
+        return self._marked(copy)
 
     # -- cells ----------------------------------------------------------------------
     async def add_cell(
@@ -391,7 +395,7 @@ class NotebookService:
                         metadata=cell.metadata if new_meta is None else new_meta,
                     )
                 if updated == cell:
-                    return Change(header.revision, header.updated_at, cell)
+                    return self._change(store, header, header.revision, header.updated_at, cell)
                 grown = len(source.encode("utf-8")) - len(cell.source.encode("utf-8"))
                 if grown > 0:
                     self._rules.notebook_bytes(store.content_bytes(notebook_id) + grown)
@@ -434,7 +438,7 @@ class NotebookService:
                     raise InvalidNotebookError(f"index must be between 0 and {len(ids) - 1}")
                 cell = self._existing_cell(store, notebook_id, cell_id)
                 if ids[index] == cell_id:
-                    return Change(header.revision, header.updated_at, cell)
+                    return self._change(store, header, header.revision, header.updated_at, cell)
                 ids.remove(cell_id)
                 ids.insert(index, cell_id)
                 store.set_order(notebook_id, ids)
@@ -453,10 +457,13 @@ class NotebookService:
         bash: bool = True,
     ) -> CellRun:
         runner = self._need_runner()
-        cell, program = await self._runnable_cell(owner, notebook_id, cell_id, bash=bash)
-        request = self._request(cell, program, timeout)
+        cell, program, lock, made_from = await self._runnable_cell(
+            owner, notebook_id, cell_id, bash=bash
+        )
+        request = self._request(cell, program, timeout, lock)
         execution = await runner.run(request)  # a RunnerError saves nothing
-        return await self._save_run(notebook_id, cell, self._in_cells(program, execution))
+        execution = self._in_cells(program, execution)
+        return await self._save_run(notebook_id, cell, execution, made_from)
 
     async def stream_cell(
         self,
@@ -468,10 +475,12 @@ class NotebookService:
         bash: bool = True,
     ) -> AsyncGenerator[NotebookEvent]:
         runner = self._need_runner()
-        cell, program = await self._runnable_cell(owner, notebook_id, cell_id, bash=bash)
+        cell, program, lock, made_from = await self._runnable_cell(
+            owner, notebook_id, cell_id, bash=bash
+        )
         # messages about a composed program name its lines: hold them until they can be renamed
         composed = program is not None and bool(program.segments)
-        request = self._request(cell, program, timeout)
+        request = self._request(cell, program, timeout, lock)
         async with aclosing(self._events_of(runner, request)) as events:
             async for event in events:
                 if isinstance(event, RunStarted):
@@ -483,7 +492,8 @@ class NotebookService:
                     execution = self._in_cells(program, event.execution)
                     if composed and execution.stderr:
                         yield CellOutput(cell.id, "stderr", execution.stderr)
-                    yield CellFinished(await self._save_run(notebook_id, cell, execution))
+                    run = await self._save_run(notebook_id, cell, execution, made_from)
+                    yield CellFinished(run)
 
     async def stream_notebook(
         self,
@@ -531,45 +541,49 @@ class NotebookService:
 
     async def _runnable_cell(
         self, owner: str, notebook_id: str, cell_id: str, *, bash: bool = True
-    ) -> tuple[Cell, Program | None]:
-        """The cell to run and, for a Nix cell when a scope is connected, its program."""
+    ) -> tuple[Cell, Program | None, str, str]:
+        """The cell to run; its program, for a Nix cell when a scope is connected; the nixpkgs
+        a Bash cell is locked to; and the fingerprint of all of that."""
         _, store = self._storage()
-        scope = self._scope
 
-        def load() -> tuple[Cell, int, tuple[Source, ...]]:
+        def load() -> Notebook:
             db, _ = self._storage()
             with db.transaction():  # the cell and those above it, as of one moment
                 self._header(store, owner, notebook_id, None)
-                cell = self._existing_cell(store, notebook_id, cell_id)
-                if scope is None or cell.kind is not CellType.NIX:
-                    return cell, 0, ()
+                self._existing_cell(store, notebook_id, cell_id)
                 notebook = store.load(owner, notebook_id)
-                cells = notebook.cells if notebook else ()
-                numbered = tuple(enumerate(cells, start=1))
-                number = next(n for n, other in numbered if other.id == cell_id)
-                return (
-                    cell,
-                    number,
-                    tuple(
-                        Source(n, other.source)
-                        for n, other in numbered
-                        if other.kind is CellType.NIX
-                    ),
-                )
+                if notebook is None:
+                    raise NotebookNotFoundError(f"no notebook {notebook_id!r}")
+                return notebook
 
-        cell, number, sources = await self._io(load)
+        notebook = await self._io(load)
+        number, cell = next(
+            (n, other) for n, other in enumerate(notebook.cells, start=1) if other.id == cell_id
+        )
         if not cell.kind.runnable:
             raise InvalidNotebookError("markdown cells cannot be run")
         if cell.kind is CellType.BASH and not bash:
             raise RunnerDisabledError("bash cells are for signed-in accounts, not demo accounts")
-        program = scope.compose(sources, number) if scope is not None and sources else None
-        return cell, program
+        program, lock = None, ""
+        if self._scope is not None:
+            sources = tuple(
+                Source(n, other.source)
+                for n, other in enumerate(notebook.cells, start=1)
+                if other.kind is CellType.NIX
+            )
+            if cell.kind is CellType.NIX:
+                program = self._scope.compose(sources, number)
+            else:
+                lock = self._scope.locked(sources)
+        return cell, program, lock, self._fingerprints(notebook.cells).get(cell.id, "")
 
     @staticmethod
-    def _request(cell: Cell, program: Program | None, timeout: float | None) -> RunRequest:
+    def _request(
+        cell: Cell, program: Program | None, timeout: float | None, lock: str
+    ) -> RunRequest:
         kind = CellKind(cell.kind.value)
         if program is None:
-            return RunRequest(cell.source, kind, cell.mode, cell.json_output, timeout)
+            return RunRequest(cell.source, kind, cell.mode, cell.json_output, timeout, nixpkgs=lock)
         mode = EvalMode.EVAL if program.defines else cell.mode  # names cannot be instantiated
         return RunRequest(
             program.code, kind, mode, cell.json_output, timeout, nixpkgs=program.nixpkgs
@@ -594,12 +608,14 @@ class NotebookService:
             async for event in events:
                 yield event
 
-    async def _save_run(self, notebook_id: str, cell: Cell, execution: Execution) -> CellRun:
+    async def _save_run(
+        self, notebook_id: str, cell: Cell, execution: Execution, made_from: str
+    ) -> CellRun:
         """Save a finished run with its cell, unless storing is off or the cell has changed."""
         if not self._config.store_outputs:
             return CellRun(cell, execution, stored=False)
         _, store = self._storage()
-        last_run = LastRun.from_execution(execution, self._clock())
+        last_run = LastRun.from_execution(execution, self._clock(), made_from)
         saved: Cell | None = await self._io(
             store.record_run,
             notebook_id,
@@ -680,7 +696,7 @@ class NotebookService:
             cells=len(notebook.cells),
             warnings=len(draft.warnings),
         )
-        return notebook, draft.warnings
+        return self._marked(notebook), draft.warnings
 
     # -- tags and search ------------------------------------------------------------
     async def tags(self, owner: str) -> tuple[TagCount, ...]:
@@ -759,7 +775,58 @@ class NotebookService:
     def _bumped(self, store: NotebookStore, header: NotebookHeader, cell: Cell | None) -> Change:
         revision, now = header.revision + 1, self._clock()
         store.touch(header.id, revision=revision, updated_at=now)
-        return Change(revision, now, cell)
+        return self._change(store, header, revision, now, cell)
+
+    def _change(
+        self,
+        store: NotebookStore,
+        header: NotebookHeader,
+        revision: int,
+        updated_at: float,
+        cell: Cell | None,
+    ) -> Change:
+        """An edit's outcome, saying which saved outputs it leaves out of date."""
+        notebook = store.load(header.owner, header.id)
+        cells = self._marked(notebook).cells if notebook else ()
+        stale = tuple(other.id for other in cells if other.stale)
+        if cell is not None:
+            cell = replace(cell, stale=cell.id in stale)
+        return Change(revision, updated_at, cell, stale)
+
+    # -- what an output was made from -------------------------------------------------------
+    def _fingerprints(self, cells: Sequence[Cell]) -> dict[str, str]:
+        """By cell id, a digest of everything a run of that cell would be made from. A notebook
+        whose lock line is broken has none: nothing saved in it can be reproduced."""
+        runnable = [(n, cell) for n, cell in enumerate(cells, start=1) if cell.kind.runnable]
+        nix = [Source(n, cell.source) for n, cell in runnable if cell.kind is CellType.NIX]
+        meanings: Mapping[int, str] = {}
+        lock = ""
+        if self._scope is not None:
+            try:
+                meanings, lock = self._scope.meanings(nix), self._scope.locked(nix)
+            except ScopeError:
+                return {}
+        found = {}
+        for number, cell in runnable:
+            meaning = meanings.get(number) or [cell.source, lock]
+            basis = json.dumps([cell.kind, cell.mode, cell.json_output, meaning])
+            found[cell.id] = hashlib.sha256(basis.encode()).hexdigest()[:16]
+        return found
+
+    def _marked(self, notebook: Notebook) -> Notebook:
+        """The notebook, with the outputs that are out of date marked as such."""
+        if not any(cell.last_run for cell in notebook.cells):
+            return notebook
+        now = self._fingerprints(notebook.cells)
+        cells = tuple(
+            replace(cell, stale=True)
+            if cell.last_run
+            and cell.last_run.fingerprint
+            and cell.last_run.fingerprint != now.get(cell.id)
+            else cell
+            for cell in notebook.cells
+        )
+        return replace(notebook, cells=cells)
 
     def _copy_title(self, title: str) -> str:
         suffix = " (copy)"
@@ -869,7 +936,9 @@ class NotebookService:
         for output in outputs:
             data = output.text.encode("utf-8")
             if len(data) > limit:
-                text = data[:limit].decode("utf-8", errors="ignore")
+                kept = KeptOutput(limit, ends=output.stream == "stderr")  # errors come last
+                kept.add(data)
+                text = kept.data().decode("utf-8", errors="ignore")
                 clipped.append(Output(output.stream, text))
             else:
                 clipped.append(output)

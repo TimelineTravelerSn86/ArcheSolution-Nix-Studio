@@ -54,6 +54,7 @@ def last_run_from(value: object) -> LastRun | None:
             timed_out=bool(value.get("timed_out", False)),
             truncated=bool(value.get("truncated", False)),
             ran_at=float(value.get("ran_at", 0.0)),
+            fingerprint=str(value.get("fingerprint", "")),
         )
     except KeyError, TypeError, ValueError:
         return None

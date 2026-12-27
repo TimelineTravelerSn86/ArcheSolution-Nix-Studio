@@ -105,12 +105,12 @@ _CELL = (
 declare -A __initial=() __loaded=()
 for __v in $(compgen -v); do
     case $__v in __*) continue ;; esac
-    __initial[$__v]=$(declare -p "$__v" 2>/dev/null)
+    __initial["$__v"]=$(declare -p "$__v" 2>/dev/null)
 done
 [ -f "$__s" ] && . "$__s" >/dev/null 2>&1
 for __v in $(compgen -v); do
     case $__v in __*) continue ;; esac
-    __loaded[$__v]=$(declare -p "$__v" 2>/dev/null)
+    __loaded["$__v"]=$(declare -p "$__v" 2>/dev/null)
 done
 if [ -n "$__pin" ]; then
     __path=${NIX_PATH-}; __dir=${NIX_CONF_DIR-}
@@ -129,8 +129,10 @@ __save() {
       for __v in $(compgen -v); do
           case $__v in __*) continue ;; esac
           __current=$(declare -p "$__v" 2>/dev/null) || continue
-          if [[ ${__initial[$__v]+set} && ${__initial[$__v]} == "${__loaded[$__v]-}" \
-              && ${__loaded[$__v]-} == "$__current" ]]; then
+          __before=${__initial["$__v"]-}
+          __loaded_value=${__loaded["$__v"]-}
+          if [[ ${__initial["$__v"]+set} && $__before == "$__loaded_value" \
+              && $__loaded_value == "$__current" ]]; then
               continue
           fi
           declare -p "$__v"

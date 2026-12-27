@@ -102,15 +102,16 @@ _BUSY = _FIND + '[ -d /tmp/nixws-setup.lock ] && echo setup; "$T" -L nixws ls 2>
 # Bash cells of one notebook share variables, functions and the current folder, via a file.
 _CELL = (
     """__s="/tmp/nixws-cells-$1.sh"; __code=$2; __pin=$3; __registry=$4; set --
-declare -A __initial=() __loaded=()
 for __v in $(compgen -v); do
     case $__v in __*) continue ;; esac
-    __initial["$__v"]=$(declare -p "$__v" 2>/dev/null)
+    __initial_var=__initial_$__v
+    printf -v "$__initial_var" '%s' "$(declare -p "$__v" 2>/dev/null)"
 done
 [ -f "$__s" ] && . "$__s" >/dev/null 2>&1
 for __v in $(compgen -v); do
     case $__v in __*) continue ;; esac
-    __loaded["$__v"]=$(declare -p "$__v" 2>/dev/null)
+    __loaded_var=__loaded_$__v
+    printf -v "$__loaded_var" '%s' "$(declare -p "$__v" 2>/dev/null)"
 done
 if [ -n "$__pin" ]; then
     __path=${NIX_PATH-}; __dir=${NIX_CONF_DIR-}
@@ -129,9 +130,11 @@ __save() {
       for __v in $(compgen -v); do
           case $__v in __*) continue ;; esac
           __current=$(declare -p "$__v" 2>/dev/null) || continue
-          __before=${__initial["$__v"]-}
-          __loaded_value=${__loaded["$__v"]-}
-          if [[ ${__initial["$__v"]+set} && $__before == "$__loaded_value" \
+          __initial_var=__initial_$__v
+          __loaded_var=__loaded_$__v
+          __before=${!__initial_var-}
+          __loaded_value=${!__loaded_var-}
+          if [[ -n $__before && $__before == "$__loaded_value" \
               && $__loaded_value == "$__current" ]]; then
               continue
           fi

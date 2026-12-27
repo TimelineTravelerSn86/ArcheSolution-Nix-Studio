@@ -263,11 +263,21 @@ def test_bash_cells_remember_earlier_cells(monkeypatch, tmp_path):
             code = (
                 'NIXSTUDIO_TEST_GREETING=HI; echo "$NIXSTUDIO_TEST_GREETING"; '
                 "greet() { echo yo; }; export E=1; cd "
-                f"{tmp_path}"
+                f"{tmp_path}; "
+                '__before=${__initial["NIXSTUDIO_TEST_GREETING"]-}; '
+                '__loaded_value=${__loaded["NIXSTUDIO_TEST_GREETING"]-}; '
+                "__current=$(declare -p NIXSTUDIO_TEST_GREETING 2>/dev/null); "
+                '__has_initial=${__initial["NIXSTUDIO_TEST_GREETING"]+set}; '
+                'if [[ $__has_initial && $__before == "$__loaded_value" '
+                '&& $__loaded_value == "$__current" ]]; then __decision=skip; '
+                "else __decision=save; fi; "
+                'printf \'snapshot:%q|%q|%q|%s\\n\' "$__before" "$__loaded_value" '
+                '"$__current" "$__decision"'
             )
             first = api.post("/api/run", json={"kind": "bash", "code": code}).json()
             assert first["exit_code"] == 0, first["stderr"]
-            assert first["stdout"] == "HI\n"
+            assert first["stdout"].startswith("HI\nsnapshot:"), first["stdout"]
+            snapshot = first["stdout"].splitlines()[1]
             saved = next(
                 (
                     line
@@ -280,7 +290,7 @@ def test_bash_cells_remember_earlier_cells(monkeypatch, tmp_path):
                 'printf "%s|%s|%s" "$BASH_VERSION" "$BASHOPTS" "$SHELLOPTS"'
             ).strip()
             assert "HI" in saved, (
-                f"changed variable declaration was {saved!r} (Bash {shell_details})"
+                f"changed variable declaration was {saved!r}; {snapshot} (Bash {shell_details})"
             )
             assert (
                 run("echo $NIXSTUDIO_TEST_GREETING $E; greet; pwd; echo $1")

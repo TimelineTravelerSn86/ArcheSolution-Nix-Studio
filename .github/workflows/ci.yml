@@ -36,7 +36,10 @@ jobs:
       - uses: cachix/cachix-action@v16
         with:
           name: devenv
-      - run: nix profile install nixpkgs#devenv
+      - name: Install devenv from the locked Nixpkgs
+        run: |
+          nixpkgs=$(jq -r '"github:\(.nodes.nixpkgs.locked.owner)/\(.nodes.nixpkgs.locked.repo)/\(.nodes.nixpkgs.locked.rev)#devenv"' flake.lock)
+          nix profile install "$nixpkgs"
       - name: Integration tests (Redis via devenv)
         run: devenv --profile redis test
 
@@ -50,6 +53,9 @@ jobs:
       - uses: cachix/cachix-action@v16
         with:
           name: devenv
-      - run: nix profile install nixpkgs#devenv
+      - name: Install devenv from the locked Nixpkgs
+        run: |
+          nixpkgs=$(jq -r '"github:\(.nodes.nixpkgs.locked.owner)/\(.nodes.nixpkgs.locked.repo)/\(.nodes.nixpkgs.locked.rev)#devenv"' flake.lock)
+          nix profile install "$nixpkgs"
       - name: Live tests against real Nix
         run: devenv shell -- uv run pytest tests/real_nix -m real_nix -v

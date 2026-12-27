@@ -103,6 +103,26 @@ def test_eval_cells_run_nix_instantiate_with_strict_eval_and_the_code_as_one_arg
     assert result.ok and result.runner == "subprocess"
 
 
+def test_locked_nixpkgs_url_is_allowed_in_restricted_evaluation(tmp_path):
+    runner = runner_for(tmp_path, runner_nix_args="--option restrict-eval true")
+    url = "https://github.com/NixOS/nixpkgs/archive/" + "a" * 40 + ".tar.gz"
+    result = run(runner, RunRequest("argv", nixpkgs=url))
+    assert json.loads(result.stdout) == [
+        "--eval",
+        "--strict",
+        "--option",
+        "restrict-eval",
+        "true",
+        "--option",
+        "allowed-uris",
+        url,
+        "-I",
+        f"nixpkgs={url}",
+        "--expr",
+        "argv",
+    ]
+
+
 def test_json_output_and_instantiate_mode_change_the_flags(tmp_path):
     runner = runner_for(tmp_path)
     assert json.loads(run(runner, RunRequest("argv", json_output=True)).stdout) == [

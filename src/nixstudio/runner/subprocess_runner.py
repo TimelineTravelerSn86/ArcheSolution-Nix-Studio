@@ -262,7 +262,11 @@ class SubprocessRunner:
         flags: list[str] = []
         if request.mode is EvalMode.EVAL:
             flags = ["--eval", "--strict", *(["--json"] if request.json_output else [])]
-        lock = ["-I", f"nixpkgs={request.nixpkgs}"] if request.nixpkgs else []
+        lock: list[str] = []
+        if request.nixpkgs:
+            if request.nixpkgs.startswith(("http://", "https://")):
+                lock += ["--option", "allowed-uris", request.nixpkgs]
+            lock += ["-I", f"nixpkgs={request.nixpkgs}"]
         head = [*flags, *extra, *lock]
         command = " ".join([shlex.quote(configured), *map(shlex.quote, head), "--expr", "<code>"])
         return [binary, *head, *expression_argv(request, "--expr")], command

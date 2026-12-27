@@ -14,10 +14,14 @@ from pydantic import BaseModel, Field
 from arche.hosts.fastapi import Provide
 from nixstudio.api.deps import RUNS_CODE, CurrentUser
 from nixstudio.auth import AuthProtocol
+from nixstudio.notebooks import CellType, NotebooksProtocol
+from nixstudio.scope import ScopeProtocol, Source
 from nixstudio.workspace import LimitError, WorkspaceProtocol
 
 router = APIRouter(tags=["workspace"])
 Service = Annotated[WorkspaceProtocol, Provide(WorkspaceProtocol)]
+Notebooks = Annotated[NotebooksProtocol, Provide(NotebooksProtocol)]
+Scope = Annotated[ScopeProtocol, Provide(ScopeProtocol)]
 
 
 def member(principal: CurrentUser, workspaces: Service) -> str:
@@ -31,6 +35,10 @@ Owner = Annotated[str, Depends(member)]
 
 class Target(BaseModel):
     sandbox: str = "main"
+
+
+class NewSession(Target):
+    notebook: str | None = None  # open the shell with the nixpkgs this notebook locks
 
 
 class NewSandbox(Target):
@@ -77,10 +85,18 @@ async def list_sessions(owner: Owner, workspaces: Service) -> list[dict[str, str
 
 
 @router.post("/workspace/sessions", status_code=201, openapi_extra=RUNS_CODE)
-async def open_session(body: Target, owner: Owner, workspaces: Service) -> dict[str, str]:
+async def open_session(
+    body: NewSession, owner: Owner, workspaces: Service, notebooks: Notebooks, scope: Scope
+) -> dict[str, str]:
+    nixpkgs = ""
+    if body.notebook is not None:
+        notebook = await notebooks.get(owner, body.notebook)  # 404 unless it is the caller's
+        cells = enumerate(notebook.cells, start=1)
+        nixpkgs = scope.locked([Source(n, c.source) for n, c in cells if c.kind is CellType.NIX])
     with answers():
-        shell = await workspaces.open(owner, body.sandbox)
-    return {"id": shell.id, "sandbox": shell.box}
+        shell = await workspaces.open(owner, body.sandbox, nixpkgs)
+    opened = {"id": shell.id, "sandbox": shell.box}
+    return {**opened, "nixpkgs": nixpkgs} if nixpkgs else opened
 
 
 @router.delete("/workspace/sessions/{sid}", status_code=204, openapi_extra=RUNS_CODE)

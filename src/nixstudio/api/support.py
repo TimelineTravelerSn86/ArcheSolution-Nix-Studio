@@ -25,6 +25,7 @@ def change_dict(change: Change) -> dict[str, Any]:
         "revision": change.revision,
         "updated_at": change.updated_at,
         "cell": change.cell.to_dict() if change.cell else None,
+        "stale": list(change.stale),
     }
 
 

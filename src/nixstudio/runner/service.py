@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import nullcontext
@@ -31,7 +32,12 @@ from nixstudio.runner.errors import (
 from nixstudio.runner.events import Emit, RunEvent, RunFinished, RunOutput, RunStarted
 from nixstudio.runner.models import CellKind, Execution, Limits, RunnerStatus, RunRequest
 from nixstudio.runner.properties import RunnerConfig
-from nixstudio.runner.protocols import HoldingRunner, Runner, StreamingRunner
+from nixstudio.runner.protocols import (
+    HoldingRunner,
+    RetiringRunner,
+    Runner,
+    StreamingRunner,
+)
 
 SIMULATED = "simulated"
 SUBPROCESS = "subprocess"
@@ -295,8 +301,10 @@ class RunnerService:
         """Run the cell, first fetching the nixpkgs it locks under a budget of its own.
 
         Evaluating ``<nixpkgs>`` alone downloads it, without any of the user's code running under
-        the longer limit. On a machine that already has it, this takes a moment."""
-        locked = request.nixpkgs and request.kind is CellKind.NIX and adapter.name != SIMULATED
+        the longer limit, and prints where it is in the store. The cell is given that path: a
+        shell needs no network for it, and some versions of Nix refuse a URL under
+        ``restrict-eval``."""
+        locked = request.nixpkgs and adapter.name != SIMULATED and adapter.available(CellKind.NIX)
         if not locked:
             return await self._execute(adapter, request, limits, emit)
         async with adapter.held() if isinstance(adapter, HoldingRunner) else nullcontext():
@@ -306,12 +314,27 @@ class RunnerService:
             budget = Limits(self._config.fetch_timeout, limits.max_output_bytes)
             fetched = await self._execute_in(adapter, fetch, budget)
             if fetched.ok:
-                return await self._execute(adapter, request, limits, emit)
+                path = fetched.stdout.strip()
+                if not re.fullmatch(r"/\S+", path):  # not an answer to build on
+                    return await self._execute(adapter, request, limits, emit)
+                await self._retire(adapter, path)
+                pinned = replace(request, nixpkgs=path)
+                execution = await self._execute(adapter, pinned, limits, emit)
+                # the record names what was asked for, which says which commit it was
+                return replace(execution, command=execution.command.replace(path, request.nixpkgs))
         note = "error: could not fetch the locked nixpkgs\n"
         failed = replace(fetched, stdout="", stderr=note + fetched.stderr)
         if emit is not None:
             emit("stderr", failed.stderr)
         return failed
+
+    async def _retire(self, adapter: Runner, used: str) -> None:
+        if not isinstance(adapter, RetiringRunner):
+            return
+        try:
+            await adapter.retire(used, self._config.kept_pins)
+        except Exception as exc:  # tidying up must never fail the cell
+            self._log.warning("could not delete old nixpkgs", error=str(exc))
 
     async def _execute(
         self, adapter: Runner, request: RunRequest, limits: Limits, emit: Emit | None = None

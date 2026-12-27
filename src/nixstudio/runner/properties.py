@@ -99,6 +99,13 @@ class RunnerConfig(SettingsView):
         str,
         "Where Nix remembers what it fetched for locked cells, kept between runs.",
     )
+    kept_pins = SettingRef(
+        "runner_kept_pins",
+        3,
+        positive_int,
+        "Locked nixpkgs copies kept in a store. Using another one deletes the one that has "
+        "gone unused the longest.",
+    )
     bash_enabled = SettingRef(
         "runner_bash_enabled",
         False,

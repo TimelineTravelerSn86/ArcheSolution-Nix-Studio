@@ -66,6 +66,9 @@ class RunnerSettings(Protocol):
     def runner_nix_cache(self) -> str: ...
 
     @property
+    def runner_kept_pins(self) -> int: ...
+
+    @property
     def runner_bash_enabled(self) -> bool: ...
 
     @property
@@ -105,6 +108,16 @@ class HoldingRunner(Runner, Protocol):
 
     def held(self) -> AbstractAsyncContextManager[None]:
         """Keep the environment up while several runs follow one another."""
+        ...
+
+
+@runtime_checkable
+class RetiringRunner(Runner, Protocol):
+    """An adapter whose store fills up with locked nixpkgs (optional)."""
+
+    async def retire(self, used: str, keep: int) -> None:
+        """``used`` was needed just now: delete the locked nixpkgs beyond the ``keep`` most
+        recently used ones."""
         ...
 
 

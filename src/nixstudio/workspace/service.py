@@ -21,7 +21,19 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextvars import ContextVar
 from typing import Any
 
-from nixstudio.runner.models import CellKind, EvalMode, Execution, RunRequest
+from nixstudio.runner.errors import RunnerBusyError, RunnerUnavailableError
+from nixstudio.runner.models import (
+    CellKind,
+    EvalMode,
+    Execution,
+    KeptOutput,
+    RunRequest,
+    expression_argv,
+    flake_registry,
+    own_error,
+    summarised,
+)
+from nixstudio.workspace.errors import LimitError, ServerFullError
 from nixstudio.workspace.properties import WorkspaceConfig
 
 #: (owner, account kind, notebook id) of the request being served; set where sign-in is resolved.
@@ -32,10 +44,39 @@ _LOGIN = "import os, sys; os.login_tty(0); os.execvp(sys.argv[1], sys.argv[1:])"
 _FULL = "this sandbox is over its disk limit: run nix-collect-garbage -d, or delete files"
 # Shells live in tmux inside the sandbox, so they outlast this server. $1 is the session id.
 _FIND = 'T=$(command -v tmux || echo "$HOME/.nixws-tmux/bin/tmux"); '
+# Sets $__conf to a system configuration of Nix in which the registry ($2) says where nixpkgs is
+# ($1 names the folder), so that "nixpkgs#..." means the locked one.
+_PIN_CONF = """__conf="/tmp/nixws-pin-$(printf %s "$1" | sha256sum | cut -c1-16)"
+mkdir -p "$__conf"; cp /etc/nix/nix.conf "$__conf/" 2>/dev/null
+printf %s "$2" >"$__conf/registry.json"
+"""
+# Remembers that the store path $1 was needed, and deletes pins beyond the $2 last used.
+_RETIRE = r"""f="$HOME/.nixws-pins"; touch "$f"
+{ while IFS= read -r p; do [ "$p" = "$1" ] || printf '%s\n' "$p"; done <"$f"
+  printf '%s\n' "$1"; } >"$f.new"; mv "$f.new" "$f"
+while [ "$(wc -l <"$f")" -gt "$2" ]; do
+    old=$(head -n 1 "$f"); tail -n +2 "$f" >"$f.new"; mv "$f.new" "$f"
+    nix-store --delete "$old" >/dev/null 2>&1
+    rm -rf "$HOME/.cache/nix/tarball-cache"
+done
+true
+"""
 _SESSION = (
     _FIND
     + """
 export PROMPT_COMMAND='history -a'  # save every command at once
+# The pin goes into the session's own command, never into the tmux server's environment,
+# where it would reach the sessions that have no pin.
+run="env BASHOPTS=histappend"; hello=""
+if [ -n "$2" ]; then
+    sid=$1; set -- "$2" "$3"
+"""
+    + _PIN_CONF
+    + """
+    run="$run NIX_PATH=nixpkgs=$1 NIX_CONF_DIR=$__conf"
+    hello="echo 'nixpkgs is locked in this terminal: $1'; "
+    set -- "$sid"
+fi
 if [ ! -x "$T" ] && [ -d /tmp/nixws-setup.lock ]; then
     echo 'Setting up this sandbox (only once). You can close this tab; setup keeps going.'
     while [ -d /tmp/nixws-setup.lock ]; do printf .; sleep 2; done; echo
@@ -44,8 +85,8 @@ echo $$ > "/tmp/$1"
 [ -x "$T" ] && exec "$T" -u -L nixws start-server \\; set -g status off \\; \\
     set -g history-limit 10000 \\; set -g default-terminal xterm-256color \\; \\
     set -ga terminal-overrides ',xterm*:smcup@:rmcup@' \\; \\
-    new-session -A -s "$1" 'env BASHOPTS=histappend bash -l'
-exec env BASHOPTS=histappend bash -l
+    new-session -A -s "$1" "${hello}exec $run bash -l"
+eval "${hello}exec $run bash -l"
 """
 )
 # exits 0 only when tmux is missing and nobody else is already installing it
@@ -59,10 +100,23 @@ _SETUP = (
 )
 _BUSY = _FIND + '[ -d /tmp/nixws-setup.lock ] && echo setup; "$T" -L nixws ls 2>/dev/null; true'
 # Bash cells of one notebook share variables, functions and the current folder, via a file.
-_CELL = """__s="/tmp/nixws-cells-$1.sh"; __code=$2; set --
+_CELL = (
+    """__s="/tmp/nixws-cells-$1.sh"; __code=$2; __pin=$3; __registry=$4; set --
 __before=$(compgen -v)
 [ -f "$__s" ] && . "$__s" >/dev/null 2>&1
+if [ -n "$__pin" ]; then
+    __path=${NIX_PATH-}; __dir=${NIX_CONF_DIR-}
+    set -- "$__pin" "$__registry"
+"""
+    + _PIN_CONF
+    + """
+    export NIX_PATH="nixpkgs=$__pin" NIX_CONF_DIR="$__conf"; set --
+fi
 __save() {
+    if [ -n "$__pin" ]; then
+        if [ -n "$__path" ]; then NIX_PATH=$__path; else unset NIX_PATH; fi
+        if [ -n "$__dir" ]; then NIX_CONF_DIR=$__dir; else unset NIX_CONF_DIR; fi
+    fi
     { export -p
       for __v in $(compgen -v); do
           case $__v in __*) continue ;; esac
@@ -73,6 +127,7 @@ __save() {
 trap __save EXIT
 eval "$__code"
 """
+)
 _LIST = _FIND + '"$T" -L nixws list-sessions -F "#{session_name}"'
 _PAST = _FIND + '"$T" -L nixws capture-pane -p -e -S -2000 -E -1 -t "$1"'
 _KILL = (
@@ -81,10 +136,6 @@ _KILL = (
 kill -HUP "$(cat "/tmp/$1")" 2>/dev/null; rm -f "/tmp/$1" """
 )
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
-
-
-class LimitError(RuntimeError):
-    """A limit was reached, a name is not allowed, or Docker refused."""
 
 
 class DockerSandbox:
@@ -336,7 +387,7 @@ class WorkspaceService:
         async with self.lock:
             key = (owner, box)
             if key not in self.running and len(self.running) >= self.config.max_active:
-                raise LimitError("the server is full, try again later")
+                raise ServerFullError("the server is full, try again later")
             await self.sandbox.start(owner, box)
             self.running[key] = self.running.get(key, 0) + 1
 
@@ -376,13 +427,13 @@ class WorkspaceService:
             raise KeyError(sid)
         return shell
 
-    async def open(self, owner: str, box: str) -> Shell:
+    async def open(self, owner: str, box: str, nixpkgs: str = "") -> Shell:
         await self.recover(owner)
         if box not in await self.boxes(owner):
             raise KeyError(box)
         if len(self.sessions(owner)) >= self.config.max_sessions:
             raise LimitError(f"you can have {self.config.max_sessions} sessions")
-        return await self._attach(owner, box, "nixws-" + secrets.token_hex(8))
+        return await self._attach(owner, box, "nixws-" + secrets.token_hex(8), nixpkgs)
 
     async def recover(self, owner: str) -> None:
         """Reattach to the shells that outlived a restart of this server."""
@@ -408,11 +459,13 @@ class WorkspaceService:
         out, _ = await process.communicate()
         return "" if process.returncode else out.decode(errors="replace")
 
-    async def _attach(self, owner: str, box: str, sid: str) -> Shell:
+    async def _attach(self, owner: str, box: str, sid: str, nixpkgs: str = "") -> Shell:
         """Show a session on a new PTY, creating it if it does not exist."""
         await self.enter(owner, box)
         argv = self.sandbox.exec_argv(owner, box, "-it", "-e", "TERM=xterm-256color")
         argv += ["bash", "-c", _SESSION, "bash", sid]
+        if nixpkgs:
+            argv += [nixpkgs, flake_registry(nixpkgs)]
         master, slave = pty.openpty()
         try:
             process = await asyncio.create_subprocess_exec(
@@ -556,12 +609,13 @@ class WorkspaceService:
             await shell.process.wait()
 
 
-async def _capped(stream: asyncio.StreamReader | None, limit: int) -> tuple[str, bool]:
-    kept, cut = bytearray(), False
+async def _capped(
+    stream: asyncio.StreamReader | None, limit: int, *, ends: bool = False
+) -> tuple[str, bool]:
+    kept = KeptOutput(limit, ends=ends)
     while stream and (chunk := await stream.read(65536)):
-        cut = cut or len(kept) + len(chunk) > limit
-        kept += chunk[: max(0, limit - len(kept))]
-    return kept.decode(errors="replace"), cut
+        kept.add(chunk)
+    return kept.text(), kept.truncated
 
 
 class CellRunner:
@@ -576,10 +630,22 @@ class CellRunner:
     def available(self, kind: CellKind) -> bool:
         return True
 
+    async def _enter(self) -> None:
+        """Start the sandbox, refusing in the runner's own words (and so with a clear answer)."""
+        try:
+            await self.service.enter(self.owner, "main")
+        except ServerFullError as exc:
+            raise RunnerBusyError(str(exc)) from exc
+        except LimitError as exc:
+            raise RunnerUnavailableError(f"the sandbox could not be started: {exc}") from exc
+
+    async def retire(self, used: str, keep: int) -> None:
+        await self.service._inside(self.owner, "main", _RETIRE, used, str(keep))
+
     @contextlib.asynccontextmanager
     async def held(self) -> AsyncIterator[None]:
         """Keep the sandbox running between runs; it is stopped when the last one leaves."""
-        await self.service.enter(self.owner, "main")
+        await self._enter()
         try:
             yield
         finally:
@@ -588,16 +654,18 @@ class CellRunner:
     async def run(self, request: RunRequest, limits: Any) -> Execution:
         if request.kind is CellKind.BASH:
             command = ["bash", "-lc", _CELL, "bash", self.state, request.code]
+            if request.nixpkgs:
+                command += [request.nixpkgs, flake_registry(request.nixpkgs)]
             label = "bash -lc"
         else:
             flags = ["--eval", "--strict"] if request.mode is EvalMode.EVAL else []
             flags += ["--json"] if request.json_output and flags else []
             flags += ["-I", f"nixpkgs={request.nixpkgs}"] if request.nixpkgs else []
-            command = ["nix-instantiate", *flags, "-E", request.code]
-            label = " ".join(command[:-1])
+            command = ["nix-instantiate", *flags, *expression_argv(request, "-E")]
+            label = " ".join(["nix-instantiate", *flags, "-E"])
         if (self.owner, "main") in self.service.over:
             return Execution(self.name, "", "", _FULL, 1, 0.0, False, False)
-        await self.service.enter(self.owner, "main")
+        await self._enter()
         process, started = None, time.monotonic()
         try:
             process = await asyncio.create_subprocess_exec(
@@ -609,13 +677,14 @@ class CellRunner:
             )
             out, err = await asyncio.gather(
                 _capped(process.stdout, limits.max_output_bytes),
-                _capped(process.stderr, limits.max_output_bytes),
+                _capped(process.stderr, limits.max_output_bytes, ends=True),
             )
             code = await process.wait()
             spent = time.monotonic() - started
             timed_out = code in (137, -9) and spent >= limits.timeout
+            stderr = own_error(err[0]) if summarised(request) else err[0]
             return Execution(
-                *(self.name, label, out[0], err[0], code),
+                *(self.name, label, out[0], stderr, code),
                 *(spent * 1000, timed_out, out[1] or err[1]),
             )
         finally:

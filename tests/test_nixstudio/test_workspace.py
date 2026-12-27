@@ -260,9 +260,20 @@ def test_bash_cells_remember_earlier_cells(monkeypatch, tmp_path):
             def run(code):
                 return api.post("/api/run", json={"kind": "bash", "code": code}).json()["stdout"]
 
-            run(f"NIXSTUDIO_TEST_GREETING=HI; greet() {{ echo yo; }}; export E=1; cd {tmp_path}")
-            assert 'declare -- NIXSTUDIO_TEST_GREETING="HI"' in state.read_text(), (
-                "changed unexported variable was not saved"
+            code = (
+                'NIXSTUDIO_TEST_GREETING=HI; echo "$NIXSTUDIO_TEST_GREETING"; '
+                "greet() { echo yo; }; export E=1; cd "
+                f"{tmp_path}"
+            )
+            first = api.post("/api/run", json={"kind": "bash", "code": code}).json()
+            assert first["exit_code"] == 0, first["stderr"]
+            assert first["stdout"] == "HI\n"
+            variable_saved = 'declare -- NIXSTUDIO_TEST_GREETING="HI"' in state.read_text()
+            shell_details = run(
+                'printf "%s|%s|%s" "$BASH_VERSION" "$BASHOPTS" "$SHELLOPTS"'
+            ).strip()
+            assert variable_saved, (
+                f"changed unexported variable was not saved (Bash {shell_details})"
             )
             assert (
                 run("echo $NIXSTUDIO_TEST_GREETING $E; greet; pwd; echo $1")

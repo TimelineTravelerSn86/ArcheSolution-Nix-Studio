@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "generation": "wkqwy4wa15d0560l6j5b1qmv59jliz6b-arche",
+  "generation": "hkybhym0z7ri46v3dirldnmzishm8070-arche",
   "extensions": {
     "arche.ext.database": {
       "module": "arche.ext.database",
@@ -51,6 +51,7 @@
         "nixstudio.diff.protocols:DiffSettings",
         "nixstudio.nix.protocols:NixSettings",
         "nixstudio.notebooks.protocols:NotebooksSettings",
+        "nixstudio.project.protocols:ProjectSettings",
         "nixstudio.runner.protocols:RunnerSettings",
         "nixstudio.scope.protocols:ScopeSettings",
         "nixstudio.terminal.protocols:TerminalSettings",
@@ -148,6 +149,16 @@
         "nixstudio.scope.protocols:ScopeProtocol"
       ]
     },
+    "nixstudio.project": {
+      "module": "nixstudio.project",
+      "version": "0.1.0",
+      "provides": ["nixstudio.project.protocols:ProjectProtocol"],
+      "optional": [
+        "nixstudio.project.protocols:ProjectSettings",
+        "nixstudio.workspace.protocols:WorkspaceProtocol"
+      ],
+      "deferred": ["nixstudio.workspace.protocols:WorkspaceProtocol"]
+    },
     "nixstudio.runner": {
       "module": "nixstudio.runner",
       "version": "0.5.0",
@@ -180,7 +191,7 @@
     },
     "nixstudio.workspace": {
       "module": "nixstudio.workspace",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "provides": ["nixstudio.workspace.protocols:WorkspaceProtocol"],
       "optional": ["nixstudio.workspace.protocols:WorkspaceSettings"]
     }
@@ -1153,6 +1164,60 @@
       "notebooks_max_title_length": {"kind": "property", "returns": "int"},
       "notebooks_store_outputs": {"kind": "property", "returns": "bool"}
     },
+    "nixstudio.project.protocols:ProjectProtocol": {
+      "clone": {
+        "kind": "async method",
+        "parameters": [
+          {"name": "owner", "kind": "either", "type": "str"},
+          {"name": "box", "kind": "either", "type": "str"},
+          {"name": "name", "kind": "either", "type": "str"},
+          {"name": "url", "kind": "either", "type": "str"}
+        ],
+        "returns": "Started"
+      },
+      "create": {
+        "kind": "async method",
+        "parameters": [
+          {"name": "owner", "kind": "either", "type": "str"},
+          {"name": "box", "kind": "either", "type": "str"},
+          {"name": "name", "kind": "either", "type": "str"},
+          {"name": "template", "kind": "either", "type": "str"}
+        ],
+        "returns": "None"
+      },
+      "inspect": {
+        "kind": "async method",
+        "parameters": [
+          {"name": "owner", "kind": "either", "type": "str"},
+          {"name": "box", "kind": "either", "type": "str"},
+          {"name": "name", "kind": "either", "type": "str"}
+        ],
+        "returns": "Details"
+      },
+      "names": {
+        "kind": "async method",
+        "parameters": [
+          {"name": "owner", "kind": "either", "type": "str"},
+          {"name": "box", "kind": "either", "type": "str"}
+        ],
+        "returns": "list[str]"
+      },
+      "run": {
+        "kind": "async method",
+        "parameters": [
+          {"name": "owner", "kind": "either", "type": "str"},
+          {"name": "box", "kind": "either", "type": "str"},
+          {"name": "name", "kind": "either", "type": "str"},
+          {"name": "action", "kind": "either", "type": "Action"},
+          {"name": "output", "kind": "either", "type": "str"}
+        ],
+        "returns": "Started"
+      },
+      "templates": {"kind": "method", "returns": "tuple[Template, ...]"}
+    },
+    "nixstudio.project.protocols:ProjectSettings": {
+      "project_nixpkgs": {"kind": "property", "returns": "str"}
+    },
     "nixstudio.runner.protocols:RunnerProtocol": {
       "run": {
         "kind": "async method",
@@ -1367,6 +1432,16 @@
       "ticket": {
         "kind": "method",
         "parameters": [{"name": "owner", "kind": "either", "type": "str"}],
+        "returns": "str"
+      },
+      "type_line": {
+        "kind": "async method",
+        "parameters": [
+          {"name": "owner", "kind": "either", "type": "str"},
+          {"name": "box", "kind": "either", "type": "str"},
+          {"name": "key", "kind": "either", "type": "str"},
+          {"name": "line", "kind": "either", "type": "str"}
+        ],
         "returns": "str"
       }
     },
@@ -1595,6 +1670,17 @@
       "deferred": true
     },
     {
+      "consumer": "nixstudio.project",
+      "protocol": "nixstudio.project.protocols:ProjectSettings",
+      "provider": "arche.settings"
+    },
+    {
+      "consumer": "nixstudio.project",
+      "protocol": "nixstudio.workspace.protocols:WorkspaceProtocol",
+      "provider": "nixstudio.workspace",
+      "deferred": true
+    },
+    {
       "consumer": "nixstudio.runner",
       "protocol": "arche.logging.protocols:LoggerProtocol",
       "provider": "arche.logging"
@@ -1760,6 +1846,7 @@
     "pool_task_timeout": {"owner": "arche.pool", "default": 0.0},
     "pool_thread_name_prefix": {"owner": "arche.pool", "default": "arche-pool"},
     "pool_threads": {"owner": "arche.pool", "default": 4},
+    "project_nixpkgs": {"owner": "nixstudio.project", "default": "nixos-26.11"},
     "runner_bash_binary": {"owner": "nixstudio.runner", "default": "bash"},
     "runner_bash_enabled": {"owner": "nixstudio.runner", "default": false},
     "runner_bwrap_binary": {"owner": "nixstudio.runner", "default": "bwrap"},

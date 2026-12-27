@@ -153,6 +153,16 @@ _KILL = (
     + """"$T" -L nixws kill-session -t "$1" 2>/dev/null
 kill -HUP "$(cat "/tmp/$1")" 2>/dev/null; rm -f "/tmp/$1" """
 )
+# Types $2 into session $1, waiting for it to exist; prints "ok" once it is in.
+_TYPE = (
+    _FIND
+    + """for _ in $(seq 150); do
+    "$T" -L nixws has-session -t "=$1" 2>/dev/null && break
+    sleep 0.2
+done
+"$T" -L nixws send-keys -t "=$1:" -l -- "$2" \\
+    && "$T" -L nixws send-keys -t "=$1:" Enter && echo ok"""
+)
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
 
 
@@ -380,6 +390,7 @@ class WorkspaceService:
         self._guard: asyncio.Task[None] | None = None
         self.recovered: set[str] = set()
         self._recovery = asyncio.Lock()
+        self._typing = asyncio.Lock()  # one session per key, however many requests
 
     def allows(self, kind: str) -> bool:
         return kind in self.config.allow.split(",")
@@ -452,6 +463,21 @@ class WorkspaceService:
         if len(self.sessions(owner)) >= self.config.max_sessions:
             raise LimitError(f"you can have {self.config.max_sessions} sessions")
         return await self._attach(owner, box, "nixws-" + secrets.token_hex(8), nixpkgs)
+
+    async def type_line(self, owner: str, box: str, key: str, line: str) -> str:
+        """Type a line into the session kept for ``key``, opening it first if need be."""
+        sid = "nixws-" + hashlib.sha256(f"{owner}/{box}/{key}".encode()).hexdigest()[:16]
+        async with self._typing:
+            await self.recover(owner)
+            if sid not in self.shells:
+                if box not in await self.boxes(owner):
+                    raise KeyError(box)
+                if len(self.sessions(owner)) >= self.config.max_sessions:
+                    raise LimitError(f"you can have {self.config.max_sessions} sessions")
+                await self._attach(owner, box, sid)
+            if not await self._inside(owner, box, _TYPE, sid, line):
+                raise LimitError("the terminal is still being set up, try again in a minute")
+        return sid
 
     async def recover(self, owner: str) -> None:
         """Reattach to the shells that outlived a restart of this server."""
@@ -561,7 +587,7 @@ class WorkspaceService:
             process.stdin.write(stdin)
             process.stdin.close()
             out, err = await asyncio.gather(
-                _capped(process.stdout, 4_000_000), _capped(process.stderr, 4_000)
+                _capped(process.stdout, 4_000_000), _capped(process.stderr, 4_000, ends=True)
             )
             if await process.wait():
                 raise LimitError(err[0].strip() or "the command failed or took too long")

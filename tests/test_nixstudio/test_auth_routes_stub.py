@@ -411,10 +411,10 @@ def test_everything_except_sign_in_is_behind_the_guard():
         )  # a person has no session yet
         protected = routers[1:-1]  # the workspace guards itself
         assert guards[-1] is None
-        assert len(protected) == 6 and len({id(router) for router in protected}) == 6
+        assert len(protected) == 7 and len({id(router) for router in protected}) == 7
         assert api.auth_routes.router not in protected
         assert all(dep == [api.deps.authenticated] for dep in guards[1:-1])
-        assert [prefix for _, prefix in app.routers][1:] == ["/api"] * 8
+        assert [prefix for _, prefix in app.routers][1:] == ["/api"] * 9
 
 
 def test_the_browser_app_may_call_the_api_with_its_cookie():

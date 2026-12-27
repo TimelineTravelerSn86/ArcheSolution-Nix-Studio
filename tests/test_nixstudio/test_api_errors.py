@@ -57,8 +57,10 @@ from nixstudio.notebooks import (  # noqa: E402
     RevisionConflictError,
     UnknownFormatError,
 )
+from nixstudio.project import ProjectError  # noqa: E402
 from nixstudio.scope import ScopeError  # noqa: E402
 from nixstudio.terminal import TerminalError  # noqa: E402
+from nixstudio.workspace import LimitError  # noqa: E402
 
 
 @pytest.mark.parametrize(
@@ -110,6 +112,8 @@ def test_the_app_handles_exactly_these_families_of_error():
         TerminalError,
         AuthError,
         ScopeError,
+        ProjectError,
+        LimitError,
     }
 
 

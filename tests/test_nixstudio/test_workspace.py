@@ -1,9 +1,11 @@
 import asyncio
 import contextlib
+import hashlib
 import shutil
 import subprocess
 import time
 from concurrent import futures
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -250,16 +252,21 @@ def test_bash_cells_remember_earlier_cells(monkeypatch, tmp_path):
     bash_env = tmp_path / "bash-env"
     bash_env.write_text("NIXSTUDIO_TEST_GREETING=ambient\n")
     monkeypatch.setenv("BASH_ENV", str(bash_env))
-    with client(monkeypatch) as api:
+    state = Path("/tmp") / f"nixws-cells-{hashlib.sha256(b'').hexdigest()[:16]}.sh"
+    state.unlink(missing_ok=True)
+    try:
+        with client(monkeypatch) as api:
 
-        def run(code):
-            return api.post("/api/run", json={"kind": "bash", "code": code}).json()["stdout"]
+            def run(code):
+                return api.post("/api/run", json={"kind": "bash", "code": code}).json()["stdout"]
 
-        run(f"NIXSTUDIO_TEST_GREETING=HI; greet() {{ echo yo; }}; export E=1; cd {tmp_path}")
-        assert (
-            run("echo $NIXSTUDIO_TEST_GREETING $E; greet; pwd; echo $1")
-            == f"HI 1\nyo\n{tmp_path}\n\n"
-        )
+            run(f"NIXSTUDIO_TEST_GREETING=HI; greet() {{ echo yo; }}; export E=1; cd {tmp_path}")
+            assert (
+                run("echo $NIXSTUDIO_TEST_GREETING $E; greet; pwd; echo $1")
+                == f"HI 1\nyo\n{tmp_path}\n\n"
+            )
+    finally:
+        state.unlink(missing_ok=True)
 
 
 def test_tmux_setup_is_detached_so_closing_a_tab_cannot_stop_it():

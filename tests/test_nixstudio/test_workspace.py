@@ -247,6 +247,9 @@ def test_a_cell_does_not_stop_a_sandbox_that_still_has_sessions():
 
 
 def test_bash_cells_remember_earlier_cells(monkeypatch, tmp_path):
+    bash_env = tmp_path / "bash-env"
+    bash_env.write_text("NIXSTUDIO_TEST_GREETING=ambient\n")
+    monkeypatch.setenv("BASH_ENV", str(bash_env))
     with client(monkeypatch) as api:
 
         def run(code):

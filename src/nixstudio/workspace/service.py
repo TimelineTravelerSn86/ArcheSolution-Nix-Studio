@@ -102,8 +102,16 @@ _BUSY = _FIND + '[ -d /tmp/nixws-setup.lock ] && echo setup; "$T" -L nixws ls 2>
 # Bash cells of one notebook share variables, functions and the current folder, via a file.
 _CELL = (
     """__s="/tmp/nixws-cells-$1.sh"; __code=$2; __pin=$3; __registry=$4; set --
-__before=$(compgen -v)
+declare -A __initial=() __loaded=()
+for __v in $(compgen -v); do
+    case $__v in __*) continue ;; esac
+    __initial[$__v]=$(declare -p "$__v" 2>/dev/null)
+done
 [ -f "$__s" ] && . "$__s" >/dev/null 2>&1
+for __v in $(compgen -v); do
+    case $__v in __*) continue ;; esac
+    __loaded[$__v]=$(declare -p "$__v" 2>/dev/null)
+done
 if [ -n "$__pin" ]; then
     __path=${NIX_PATH-}; __dir=${NIX_CONF_DIR-}
     set -- "$__pin" "$__registry"
@@ -120,7 +128,12 @@ __save() {
     { export -p
       for __v in $(compgen -v); do
           case $__v in __*) continue ;; esac
-          case $'\\n'$__before$'\\n' in *$'\\n'$__v$'\\n'*) ;; *) declare -p "$__v" ;; esac
+          __current=$(declare -p "$__v" 2>/dev/null) || continue
+          if [[ ${__initial[$__v]+set} && ${__initial[$__v]} == "${__loaded[$__v]-}" \
+              && ${__loaded[$__v]-} == "$__current" ]]; then
+              continue
+          fi
+          declare -p "$__v"
       done
       declare -f; printf 'cd %q\\n' "$PWD"; } >"$__s" 2>/dev/null
 }

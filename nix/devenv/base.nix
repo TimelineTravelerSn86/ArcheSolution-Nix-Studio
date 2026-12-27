@@ -21,6 +21,7 @@
     [
       git
       just
+      tmux
       jq
       curl
       ruff

@@ -34,7 +34,7 @@ class LocalShell:
         return True
 
     def exec_argv(self, owner, box, *flags):
-        return []
+        return ["env", "TERM=xterm-256color"]
 
     used = 0
 
@@ -252,8 +252,11 @@ def test_bash_cells_remember_earlier_cells(monkeypatch, tmp_path):
         def run(code):
             return api.post("/api/run", json={"kind": "bash", "code": code}).json()["stdout"]
 
-        run(f"HELLO=HI; greet() {{ echo yo; }}; export E=1; cd {tmp_path}")
-        assert run("echo $HELLO $E; greet; pwd; echo $1") == f"HI 1\nyo\n{tmp_path}\n\n"
+        run(f"NIXSTUDIO_TEST_GREETING=HI; greet() {{ echo yo; }}; export E=1; cd {tmp_path}")
+        assert (
+            run("echo $NIXSTUDIO_TEST_GREETING $E; greet; pwd; echo $1")
+            == f"HI 1\nyo\n{tmp_path}\n\n"
+        )
 
 
 def test_tmux_setup_is_detached_so_closing_a_tab_cannot_stop_it():

@@ -18,6 +18,7 @@ def make_app(env=None):
     environ = {
         "ARCHE_LOG_CONSOLE": "false",
         "ARCHE_RUNNER_MODE": "simulated",
+        "ARCHE_WORKSPACE_ALLOW": "builtin",
         "ARCHE_DB_PATH": ":memory:",
         **(env or {}),
     }

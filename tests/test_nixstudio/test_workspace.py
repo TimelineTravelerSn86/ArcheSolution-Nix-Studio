@@ -262,6 +262,9 @@ def test_bash_cells_remember_earlier_cells(monkeypatch, tmp_path):
 
             run(f"NIXSTUDIO_TEST_GREETING=HI; greet() {{ echo yo; }}; export E=1; cd {tmp_path}")
             assert (
+                'declare -- NIXSTUDIO_TEST_GREETING="HI"' in state.read_text()
+            ), "changed unexported variable was not saved"
+            assert (
                 run("echo $NIXSTUDIO_TEST_GREETING $E; greet; pwd; echo $1")
                 == f"HI 1\nyo\n{tmp_path}\n\n"
             )

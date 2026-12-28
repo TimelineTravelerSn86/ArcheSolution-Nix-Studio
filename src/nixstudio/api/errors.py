@@ -65,6 +65,13 @@ from nixstudio.notebooks import (
     RevisionConflictError,
     UnknownFormatError,
 )
+from nixstudio.project import (
+    InvalidProjectError,
+    ProjectError,
+    ProjectExistsError,
+    ProjectInspectError,
+    ProjectNotFoundError,
+)
 from nixstudio.runner import (
     RunnerBusyError,
     RunnerDisabledError,
@@ -73,6 +80,7 @@ from nixstudio.runner import (
     RunRejectedError,
 )
 from nixstudio.scope import ScopeError
+from nixstudio.share import ShareDisabledError, ShareError, ShareNotFoundError
 from nixstudio.terminal import (
     InvalidCommandLineError,
     InvalidSessionRequestError,
@@ -81,6 +89,7 @@ from nixstudio.terminal import (
     SessionNotFoundError,
     TerminalError,
 )
+from nixstudio.workspace import LimitError, ServerFullError
 
 #: Every family of error the API turns into an answer (the app registers a handler for each).
 HANDLED: tuple[type[Exception], ...] = (
@@ -94,6 +103,9 @@ HANDLED: tuple[type[Exception], ...] = (
     TerminalError,
     AuthError,
     ScopeError,
+    ProjectError,
+    LimitError,
+    ShareError,
 )
 
 # Most specific first: the first match wins.
@@ -130,6 +142,14 @@ _STATUS: tuple[tuple[type[Exception], int], ...] = (
     (DerivationNotFoundError, 422),  # none, or several and none chosen
     (DiffTooLargeError, 413),
     (DiffUnavailableError, 503),
+    (ProjectNotFoundError, 404),
+    (ShareNotFoundError, 404),
+    (ShareDisabledError, 403),
+    (ProjectExistsError, 409),
+    (InvalidProjectError, 422),
+    (ProjectInspectError, 422),  # Nix could not read the flake
+    (ServerFullError, 429),  # before LimitError, which it is a kind of
+    (LimitError, 409),
     (EntryNotFoundError, 404),  # no such catalog entry
     (InvalidCatalogRequestError, 422),
     (CatalogUnavailableError, 503),  # injecting needs the notebooks module
@@ -155,7 +175,7 @@ _STATUS: tuple[tuple[type[Exception], int], ...] = (
     (AuthBusyError, 503),  # too many sign-ins in progress
     (AuthUnavailableError, 503),  # no database, or data that could not be erased
 )
-_RETRY = (RunnerBusyError, DatabaseBusyError)
+_RETRY = (RunnerBusyError, DatabaseBusyError, ServerFullError)
 
 
 def http_error_for(error: Exception) -> tuple[int, str, dict[str, str]]:

@@ -345,7 +345,7 @@ async def test_deleting_the_account_erases_the_data_and_clears_the_cookie(api, a
     ctx.terminal.open(me.owner)
     response = api.auth_routes.Response()
     body = await call("DELETE", "/auth/me", principal=me, response=response)
-    assert body == {"erased": {"notebooks": 1, "terminal": 1, "workspace": 0}}
+    assert body == {"erased": {"notebooks": 1, "terminal": 1, "workspace": 0, "share": 0}}
     assert [c["key"] for c in response.deleted_cookies] == [auth.cookie_name]
     assert (
         await auth.authenticate(token) is None and (await ctx.notebooks.list(me.owner)).total == 0
@@ -411,10 +411,10 @@ def test_everything_except_sign_in_is_behind_the_guard():
         )  # a person has no session yet
         protected = routers[1:-1]  # the workspace guards itself
         assert guards[-1] is None
-        assert len(protected) == 6 and len({id(router) for router in protected}) == 6
+        assert len(protected) == 8 and len({id(router) for router in protected}) == 8
         assert api.auth_routes.router not in protected
         assert all(dep == [api.deps.authenticated] for dep in guards[1:-1])
-        assert [prefix for _, prefix in app.routers][1:] == ["/api"] * 8
+        assert [prefix for _, prefix in app.routers][1:] == ["/api"] * 10
 
 
 def test_the_browser_app_may_call_the_api_with_its_cookie():

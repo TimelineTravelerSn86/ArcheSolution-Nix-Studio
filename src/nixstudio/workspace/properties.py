@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from arche.core import SettingRef, SettingsView
-from arche.core.casts import positive_int
+from arche.core.casts import positive_int, to_bool
 
 
 class WorkspaceConfig(SettingsView):
@@ -21,3 +21,9 @@ class WorkspaceConfig(SettingsView):
     max_sessions = SettingRef("workspace_max_sessions", 8, positive_int, "Open shells per user.")
     dns = SettingRef("workspace_dns", "1.1.1.1", str, "Public DNS server of a sandbox.")
     disk_gb = SettingRef("workspace_disk_gb", 10, positive_int, "Disk per sandbox, GiB.")
+    build_sandbox = SettingRef(
+        "workspace_build_sandbox",
+        False,
+        to_bool,
+        "Experimental: run Nix builds sandboxed (gVisor only; adds SYS_ADMIN inside it).",
+    )

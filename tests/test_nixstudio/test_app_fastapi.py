@@ -59,6 +59,8 @@ def test_health_reports_the_engine_and_every_extension():
             "nixstudio.catalog",
             "nixstudio.terminal",
             "nixstudio.workspace",
+            "nixstudio.project",
+            "nixstudio.share",
             "nixstudio.auth",
         }
         assert client.get("/health/live").json() == {"status": "ok"}

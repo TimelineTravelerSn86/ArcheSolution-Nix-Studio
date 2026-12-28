@@ -380,6 +380,7 @@ async def test_the_app_registers_a_handler_for_every_family_and_every_router(api
     from nixstudio.project import ProjectError
     from nixstudio.runner import RunnerError
     from nixstudio.scope import ScopeError
+    from nixstudio.share import ShareError
     from nixstudio.terminal import TerminalError
     from nixstudio.workspace import LimitError
 
@@ -397,9 +398,10 @@ async def test_the_app_registers_a_handler_for_every_family_and_every_router(api
         ScopeError,
         ProjectError,
         LimitError,
+        ShareError,
     }
     # sign-in, runner, notebooks, closures, diff, catalog and terminal all live under /api
-    assert [prefix for _, prefix in app.routers][-8:] == ["/api"] * 8
+    assert [prefix for _, prefix in app.routers][-9:] == ["/api"] * 9
 
 
 @served
@@ -422,6 +424,7 @@ async def test_the_default_engine_is_made_of_these_extensions(api, service, call
         "nixstudio.catalog",
         "nixstudio.terminal",
         "nixstudio.project",
+        "nixstudio.share",
         "nixstudio.auth",
     )
 

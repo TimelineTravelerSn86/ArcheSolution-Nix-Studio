@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
 from typing import Protocol, runtime_checkable
 
-from nixstudio.project.models import Action, Details, Started, Template
+from nixstudio.project.models import Action, Details, Match, Problem, Started, Template
 
 
 class ProjectSettings(Protocol):
     @property
     def project_nixpkgs(self) -> str: ...
+    @property
+    def project_download_mb(self) -> int: ...
 
 
 @runtime_checkable
@@ -22,3 +25,12 @@ class ProjectProtocol(Protocol):
     async def run(
         self, owner: str, box: str, name: str, action: Action, output: str
     ) -> Started: ...
+    async def delete(self, owner: str, box: str, name: str) -> None: ...
+    async def rename(self, owner: str, box: str, name: str, to: str) -> None: ...
+    async def problems(self, owner: str, box: str, name: str) -> list[Problem]: ...
+    async def search(
+        self, owner: str, box: str, name: str, kind: str, term: str
+    ) -> list[Match]: ...
+    async def download(
+        self, owner: str, box: str, name: str, what: str
+    ) -> tuple[str, AsyncGenerator[bytes]]: ...

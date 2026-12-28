@@ -80,6 +80,7 @@ from nixstudio.runner import (
     RunRejectedError,
 )
 from nixstudio.scope import ScopeError
+from nixstudio.share import ShareDisabledError, ShareError, ShareNotFoundError
 from nixstudio.terminal import (
     InvalidCommandLineError,
     InvalidSessionRequestError,
@@ -104,6 +105,7 @@ HANDLED: tuple[type[Exception], ...] = (
     ScopeError,
     ProjectError,
     LimitError,
+    ShareError,
 )
 
 # Most specific first: the first match wins.
@@ -141,6 +143,8 @@ _STATUS: tuple[tuple[type[Exception], int], ...] = (
     (DiffTooLargeError, 413),
     (DiffUnavailableError, 503),
     (ProjectNotFoundError, 404),
+    (ShareNotFoundError, 404),
+    (ShareDisabledError, 403),
     (ProjectExistsError, 409),
     (InvalidProjectError, 422),
     (ProjectInspectError, 422),  # Nix could not read the flake

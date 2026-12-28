@@ -95,6 +95,49 @@ _PYTHON = _flake(
 """,
 )
 
+_NIXOS = """{
+  description = "A NixOS configuration";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/@nixpkgs@";
+
+  outputs =
+    { nixpkgs, ... }:
+    {
+      nixosConfigurations.server = nixpkgs.lib.nixosSystem {
+        modules = [ ./configuration.nix ];
+      };
+
+      formatter.x86_64-linux = nixpkgs.legacyPackages.x86_64-linux.nixfmt-tree;
+    };
+}
+"""
+
+_CONFIGURATION = """{ pkgs, ... }:
+{
+  nixpkgs.hostPlatform = "x86_64-linux";
+  boot.isContainer = true;
+
+  services.openssh.enable = true;
+  environment.systemPackages = [ pkgs.git ];
+
+  system.stateVersion = "26.11";
+}
+"""
+
+_IMAGE = _flake(
+    "A container image",
+    """    in
+    {
+      packages = forAllSystems (pkgs: {
+        default = pkgs.dockerTools.buildLayeredImage {
+          name = "hello-image";
+          tag = "latest";
+          config.Cmd = [ "${pkgs.hello}/bin/hello" ];
+        };
+      });
+""",
+)
+
 TEMPLATES = (
     Template(
         "shell",
@@ -116,5 +159,17 @@ TEMPLATES = (
             ("flake.nix", _PYTHON),
             ("app.py", 'from rich import print\n\nprint("[bold]Hello[/bold] from Nix")\n'),
         ),
+    ),
+    Template(
+        "nixos",
+        "NixOS configuration",
+        "A server described in Nix, which you can evaluate without installing it.",
+        (("flake.nix", _NIXOS), ("configuration.nix", _CONFIGURATION)),
+    ),
+    Template(
+        "image",
+        "Container image",
+        "Build a Docker image with Nix, then download it.",
+        (("flake.nix", _IMAGE),),
     ),
 )

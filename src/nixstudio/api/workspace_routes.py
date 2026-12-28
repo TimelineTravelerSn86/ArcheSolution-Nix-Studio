@@ -149,6 +149,25 @@ async def write_file(body: FileBody, owner: Owner, workspaces: Service) -> None:
         await workspaces.execute(owner, body.sandbox, command, body.content.encode())
 
 
+class Renamed(Target):
+    path: str
+    to: str
+
+
+@router.delete("/workspace/file", status_code=204, openapi_extra=RUNS_CODE)
+async def delete_file(owner: Owner, workspaces: Service, path: str, sandbox: str = "main") -> None:
+    with answers():
+        await workspaces.execute(owner, sandbox, ["rm", "--", path])  # files, never folders
+
+
+@router.post("/workspace/file/rename", status_code=204, openapi_extra=RUNS_CODE)
+async def rename_file(body: Renamed, owner: Owner, workspaces: Service) -> None:
+    script = '[ -e "$2" ] && { echo "that name is taken" >&2; exit 1; }; mv -- "$1" "$2"'
+    command = ["sh", "-c", script, "sh", body.path, body.to]
+    with answers():
+        await workspaces.execute(owner, body.sandbox, command)
+
+
 # POST, so that another site cannot make a signed-in browser evaluate Nix code.
 @router.post("/workspace/closure", openapi_extra=RUNS_CODE)
 async def closure(body: Installable, owner: Owner, workspaces: Service) -> dict[str, str]:

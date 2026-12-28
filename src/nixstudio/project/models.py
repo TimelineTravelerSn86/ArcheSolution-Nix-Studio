@@ -16,6 +16,8 @@ class Action(StrEnum):
     SHOW = "show"
     UPDATE = "update"
     FORMAT = "format"
+    LINT = "lint"
+    EVALUATE = "evaluate"
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,7 +30,7 @@ class Template:
 
 @dataclass(frozen=True, slots=True)
 class Output:
-    kind: str  # packages, devShells, apps or checks
+    kind: str  # packages, devShells, apps, checks or nixosConfigurations
     name: str
     title: str  # the derivation's own name, if Nix gave one
 
@@ -58,3 +60,20 @@ class Started:
 
     session: str
     command: str
+
+
+@dataclass(frozen=True, slots=True)
+class Match:
+    """A package or a NixOS option; ``version`` holds an option's type."""
+
+    name: str
+    version: str
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
+class Problem:
+    file: str
+    line: int  # 0 when Nix gave no position
+    column: int
+    message: str

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import contextlib
 import fcntl
 import hashlib
@@ -17,7 +18,7 @@ import struct
 import sys
 import termios
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Coroutine
 from contextvars import ContextVar
 from typing import Any
 
@@ -35,6 +36,8 @@ from nixstudio.runner.models import (
 )
 from nixstudio.workspace.errors import LimitError, ServerFullError
 from nixstudio.workspace.properties import WorkspaceConfig
+
+Emit = Callable[[str, str], None]  # (stream, text), as output arrives
 
 #: (owner, account kind, notebook id) of the request being served; set where sign-in is resolved.
 acting_user: ContextVar[tuple[str, str, str] | None] = ContextVar("acting_user", default=None)
@@ -163,6 +166,11 @@ done
 "$T" -L nixws send-keys -t "=$1:" -l -- "$2" \\
     && "$T" -L nixws send-keys -t "=$1:" Enter && echo ok"""
 )
+# What the session $1 is running in the foreground.
+_PANE = _FIND + '"$T" -L nixws display-message -p -t "=$1:" "#{pane_current_command}"'
+# Records the process group of a cell, so that stopping it can end everything it started.
+_TRACKED = 'echo $$ >"/tmp/nixws-run-$1"; shift; exec "$@"'
+_STOP = 'kill -KILL -- "-$(cat "/tmp/nixws-run-$1")"'
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
 
 
@@ -236,7 +244,14 @@ class DockerSandbox:
         memory, cpus = self.limits(size)
         wanted = ("CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "KILL")
         caps = [a for cap in wanted for a in ("--cap-add", cap)]
-        nix = "experimental-features = nix-command flakes\nsandbox = false\nfilter-syscalls = false"
+        strict = c.build_sandbox and c.runtime == "runsc"
+        if strict:  # Nix needs namespaces of its own to isolate a build
+            caps += ["--cap-add", "SYS_ADMIN"]
+        build = "true\nsandbox-fallback = false" if strict else "false"
+        nix = (
+            "experimental-features = nix-command flakes\n"
+            f"sandbox = {build}\nfilter-syscalls = false"
+        )
         return [
             *(
                 "run",
@@ -469,7 +484,14 @@ class WorkspaceService:
         sid = "nixws-" + hashlib.sha256(f"{owner}/{box}/{key}".encode()).hexdigest()[:16]
         async with self._typing:
             await self.recover(owner)
-            if sid not in self.shells:
+            if sid in self.shells:  # never type into an editor or a running build
+                running = (await self._inside(owner, box, _PANE, sid)).strip()
+                if running and running not in ("bash", "sh"):
+                    raise LimitError(
+                        f"the project's terminal is busy running {running}: "
+                        "wait for it, or press Ctrl+C there"
+                    )
+            else:
                 if box not in await self.boxes(owner):
                     raise KeyError(box)
                 if len(self.sessions(owner)) >= self.config.max_sessions:
@@ -567,7 +589,9 @@ class WorkspaceService:
             row["disk"] = gib
         return rows
 
-    async def execute(self, owner: str, box: str, command: list[str], stdin: bytes = b"") -> str:
+    async def execute(
+        self, owner: str, box: str, command: list[str], stdin: bytes = b"", timeout: int = 90
+    ) -> str:
         """Run one command in a sandbox and return its output, or raise with what it said."""
         if stdin and (owner, box) in self.over:
             raise LimitError(_FULL)
@@ -578,7 +602,7 @@ class WorkspaceService:
         try:
             process = await asyncio.create_subprocess_exec(
                 *self.sandbox.exec_argv(owner, box, "-i"),
-                *("timeout", "-s", "KILL", "90", *command),
+                *("timeout", "-s", "KILL", str(timeout), *command),
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -596,7 +620,38 @@ class WorkspaceService:
             return out[0]
         finally:
             if process and process.returncode is None:
-                process.kill()
+                with contextlib.suppress(ProcessLookupError):  # it may have just ended
+                    process.kill()
+            await self.leave(owner, box)
+
+    async def download(
+        self, owner: str, box: str, command: list[str], limit: int
+    ) -> AsyncGenerator[bytes]:
+        """The bytes a command writes. Going over ``limit`` or failing raises, so that a
+        broken transfer is never mistaken for a whole file."""
+        await self.enter(owner, box)
+        process = None
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *self.sandbox.exec_argv(owner, box, "-i"),
+                *("timeout", "-s", "KILL", "600", *command),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            assert process.stdout
+            sent = 0
+            while chunk := await process.stdout.read(65536):
+                sent += len(chunk)
+                if sent > limit:
+                    raise LimitError("the download is too large")
+                yield chunk
+            if await process.wait():
+                raise LimitError("the download failed")
+        finally:
+            if process and process.returncode is None:
+                with contextlib.suppress(ProcessLookupError):  # it may have just ended
+                    process.kill()
             await self.leave(owner, box)
 
     async def purge(self, owner: str) -> int:
@@ -654,11 +709,22 @@ class WorkspaceService:
 
 
 async def _capped(
-    stream: asyncio.StreamReader | None, limit: int, *, ends: bool = False
+    stream: asyncio.StreamReader | None,
+    limit: int,
+    *,
+    ends: bool = False,
+    emit: Emit | None = None,
+    name: str = "",
 ) -> tuple[str, bool]:
+    """Read a stream within ``limit``; with ``emit``, report it as it arrives."""
     kept = KeptOutput(limit, ends=ends)
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     while stream and (chunk := await stream.read(65536)):
-        kept.add(chunk)
+        first = kept.add(chunk)
+        if emit and (text := decoder.decode(first)):
+            emit(name, text)
+    if emit and (text := decoder.decode(kept.rest(), final=True)):
+        emit(name, text)
     return kept.text(), kept.truncated
 
 
@@ -696,6 +762,12 @@ class CellRunner:
             await self.service.leave(self.owner, "main")
 
     async def run(self, request: RunRequest, limits: Any) -> Execution:
+        return await self._run(request, limits, None)
+
+    async def run_live(self, request: RunRequest, limits: Any, emit: Emit) -> Execution:
+        return await self._run(request, limits, emit)
+
+    async def _run(self, request: RunRequest, limits: Any, emit: Emit | None) -> Execution:
         if request.kind is CellKind.BASH:
             command = ["bash", "-lc", _CELL, "bash", self.state, request.code]
             if request.nixpkgs:
@@ -708,30 +780,45 @@ class CellRunner:
             command = ["nix-instantiate", *flags, *expression_argv(request, "-E")]
             label = " ".join(["nix-instantiate", *flags, "-E"])
         if (self.owner, "main") in self.service.over:
+            if emit:
+                emit("stderr", _FULL)
             return Execution(self.name, "", "", _FULL, 1, 0.0, False, False)
         await self._enter()
         process, started = None, time.monotonic()
+        run_id = secrets.token_hex(8)
+        brief = summarised(request)  # its errors are tidied up, so they are sent at the end
         try:
             process = await asyncio.create_subprocess_exec(
                 *self.service.sandbox.exec_argv(self.owner, "main", "-i"),
+                *("bash", "-c", _TRACKED, "bash", run_id),
                 *("timeout", "-s", "KILL", str(limits.timeout), *command),
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
             out, err = await asyncio.gather(
-                _capped(process.stdout, limits.max_output_bytes),
-                _capped(process.stderr, limits.max_output_bytes, ends=True),
+                _capped(process.stdout, limits.max_output_bytes, emit=emit, name="stdout"),
+                _capped(
+                    process.stderr,
+                    limits.max_output_bytes,
+                    ends=True,
+                    emit=None if brief else emit,
+                    name="stderr",
+                ),
             )
             code = await process.wait()
             spent = time.monotonic() - started
             timed_out = code in (137, -9) and spent >= limits.timeout
-            stderr = own_error(err[0]) if summarised(request) else err[0]
+            stderr = own_error(err[0]) if brief else err[0]
+            if brief and emit and stderr:
+                emit("stderr", stderr)
             return Execution(
                 *(self.name, label, out[0], stderr, code),
                 *(spent * 1000, timed_out, out[1] or err[1]),
             )
         finally:
-            if process and process.returncode is None:
-                process.kill()
+            if process and process.returncode is None:  # stopped: end it inside the sandbox too
+                await self.service._inside(self.owner, "main", _STOP, run_id)
+                with contextlib.suppress(ProcessLookupError):  # it may have just ended
+                    process.kill()
             await self.service.leave(self.owner, "main")

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from dataclasses import asdict
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from arche.hosts.fastapi import Provide
@@ -134,3 +136,102 @@ async def inspect_project(
 async def run_project(name: str, body: Run, owner: Owner, projects: Service) -> dict[str, str]:
     started = await projects.run(owner, body.sandbox, name, body.action, body.output)
     return asdict(started)
+
+
+class Rename(Where):
+    to: str = Field(max_length=40)
+
+
+class Search(Where):
+    kind: Literal["packages", "options"] = "packages"
+    term: str = Field(min_length=2, max_length=80)
+
+
+class MatchOut(BaseModel):
+    name: str
+    version: str
+    description: str
+
+
+class ProblemOut(BaseModel):
+    file: str
+    line: int
+    column: int
+    message: str
+
+
+@router.delete(
+    "/projects/{name}",
+    status_code=204,
+    summary="Delete a project and its files",
+    openapi_extra=RUNS_CODE,
+)
+async def delete_project(name: str, owner: Owner, projects: Service, sandbox: str = "main") -> None:
+    await projects.delete(owner, sandbox, name)
+
+
+@router.post(
+    "/projects/{name}/rename",
+    status_code=204,
+    summary="Rename a project",
+    openapi_extra=RUNS_CODE,
+)
+async def rename_project(name: str, body: Rename, owner: Owner, projects: Service) -> None:
+    await projects.rename(owner, body.sandbox, name, body.to)
+
+
+@router.post(
+    "/projects/{name}/problems",
+    response_model=list[ProblemOut],
+    summary="Syntax errors and undefined names",
+    openapi_extra=RUNS_CODE,
+)
+async def project_problems(
+    name: str, body: Where, owner: Owner, projects: Service
+) -> list[dict[str, Any]]:
+    return [asdict(p) for p in await projects.problems(owner, body.sandbox, name)]
+
+
+@router.post(
+    "/projects/{name}/search",
+    response_model=list[MatchOut],
+    summary="Packages or NixOS options of the project's nixpkgs",
+    openapi_extra=RUNS_CODE,  # evaluates Nix code
+    dependencies=[rate_limited("run")],
+)
+async def search_project(
+    name: str, body: Search, owner: Owner, projects: Service
+) -> list[dict[str, Any]]:
+    found = await projects.search(owner, body.sandbox, name, body.kind, body.term)
+    return [asdict(m) for m in found]
+
+
+@router.get(
+    "/projects/{name}/download",
+    response_class=StreamingResponse,
+    summary="The source, or the last build's result",
+    dependencies=[rate_limited("run")],
+)
+async def download_project(
+    name: str,
+    owner: Owner,
+    projects: Service,
+    what: Literal["source", "result"] = "source",
+    sandbox: str = "main",
+) -> StreamingResponse:
+    filename, stream = await projects.download(owner, sandbox, name, what)
+    first = await anext(stream, b"")  # a refusal is answered before the response starts
+
+    async def body() -> AsyncIterator[bytes]:
+        try:
+            yield first
+            async for chunk in stream:
+                yield chunk
+        finally:  # a client that went away must not keep the sandbox busy
+            await stream.aclose()
+
+    return StreamingResponse(
+        body(),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

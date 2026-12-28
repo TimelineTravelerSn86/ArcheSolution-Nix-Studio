@@ -9,7 +9,16 @@ from nixstudio.project.errors import (
     ProjectInspectError,
     ProjectNotFoundError,
 )
-from nixstudio.project.models import Action, Details, Input, Output, Started, Template
+from nixstudio.project.models import (
+    Action,
+    Details,
+    Input,
+    Match,
+    Output,
+    Problem,
+    Started,
+    Template,
+)
 from nixstudio.project.properties import ProjectConfig
 from nixstudio.project.protocols import ProjectProtocol
 from nixstudio.project.service import ProjectService
@@ -22,7 +31,9 @@ __all__ = [
     "Details",
     "Input",
     "InvalidProjectError",
+    "Match",
     "Output",
+    "Problem",
     "ProjectApi",
     "ProjectConfig",
     "ProjectError",

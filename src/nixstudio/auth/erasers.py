@@ -8,6 +8,7 @@ and the terminal never need to know that accounts exist.
 from __future__ import annotations
 
 from nixstudio.notebooks import NotebooksProtocol
+from nixstudio.share import ShareProtocol
 from nixstudio.terminal import SessionNotFoundError, TerminalProtocol
 from nixstudio.workspace import WorkspaceProtocol
 
@@ -53,3 +54,15 @@ class WorkspaceEraser:
 
     async def erase_owner(self, owner: str) -> int:
         return await self._workspace.purge(owner)
+
+
+class ShareEraser:
+    """Turns off every link an owner made."""
+
+    name = "share"
+
+    def __init__(self, share: ShareProtocol) -> None:
+        self._share = share
+
+    async def erase_owner(self, owner: str) -> int:
+        return await self._share.erase_owner(owner)

@@ -1,6 +1,7 @@
 """Flake projects: templates, what Nix says about a flake, and commands typed into a terminal."""
 
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -37,12 +38,12 @@ def test_the_module_honours_its_contract_and_anatomy():
 def test_create_and_list(monkeypatch, tmp_path):
     with client(monkeypatch, tmp_path) as api:
         ids = [t["id"] for t in api.get("/api/projects/templates").json()]
-        assert ids == ["shell", "tool", "python"]
+        assert ids == ["shell", "tool", "python", "nixos", "image"]
         assert api.get("/api/projects").json() == []
         made = api.post("/api/projects", json={"name": "demo", "template": "tool"})
         assert made.status_code == 201 and made.json() == ["demo"], made.text
         flake = (tmp_path / "projects/demo/flake.nix").read_text()
-        assert "NixOS/nixpkgs/nixos-26.11" in flake and "@" not in flake
+        assert "NixOS/nixpkgs/nixos-26.11" in flake and "@nixpkgs@" not in flake
         assert (tmp_path / "projects/demo/hello.sh").read_text().startswith("echo")
         again = api.post("/api/projects", json={"name": "demo", "template": "tool"})
         assert again.status_code == 409
@@ -75,11 +76,14 @@ def test_missing_things_and_accounts_without_a_workspace(monkeypatch, tmp_path):
 
 @needs_tools
 def test_an_action_is_typed_into_the_project_terminal(monkeypatch, tmp_path):
+    # a stand-in for nix, so this is about typing and not about the network
+    (tmp_path / ".bash_profile").write_text("nix() { :; }\n")
     with client(monkeypatch, tmp_path) as api:
         api.post("/api/projects", json={"name": "demo", "template": "shell"})
         first = api.post("/api/projects/demo/run", json={"action": "update"})
         assert first.status_code == 202, first.text
         assert first.json()["command"] == "cd ~/projects/demo && nix flake update"
+        time.sleep(1)  # let the shell finish the first one
         again = api.post("/api/projects/demo/run", json={"action": "build"}).json()
         assert again["session"] == first.json()["session"]  # one terminal per project
         assert len(api.get("/api/workspace/sessions").json()) == 1

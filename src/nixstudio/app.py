@@ -28,6 +28,7 @@ from nixstudio.api.limits import RULES
 from nixstudio.api.notebook_routes import router as notebook_router
 from nixstudio.api.project_routes import router as project_router
 from nixstudio.api.routes import router
+from nixstudio.api.share_routes import router as share_router
 from nixstudio.api.terminal_routes import router as terminal_router
 from nixstudio.api.workspace_routes import router as workspace_router
 from nixstudio.auth import AuthApi, AuthProtocol
@@ -39,6 +40,7 @@ from nixstudio.notebooks import NotebooksApi
 from nixstudio.project import ProjectApi
 from nixstudio.runner import RunnerApi
 from nixstudio.scope import ScopeApi
+from nixstudio.share import ShareApi
 from nixstudio.terminal import TerminalApi
 from nixstudio.workspace import WorkspaceApi
 
@@ -61,6 +63,7 @@ def build_engine(
     terminal: TerminalApi | None = None,
     workspace: WorkspaceApi | None = None,
     project: ProjectApi | None = None,
+    share: ShareApi | None = None,
     auth: AuthApi | None = None,
     limits: LimitsApi | None = None,
     telemetry: TelemetryApi | None = None,
@@ -87,6 +90,7 @@ def build_engine(
     engine.use(terminal or TerminalApi())
     engine.use(workspace or WorkspaceApi())
     engine.use(project or ProjectApi())  # flake projects in a sandbox
+    engine.use(share or ShareApi())  # links to notebooks
     engine.use(auth or AuthApi())  # who is asking; erases notebooks and terminals with an account
     return engine
 
@@ -113,6 +117,7 @@ def create_app(engine: Engine | None = None) -> FastAPI:
         catalog_router,
         terminal_router,
         project_router,
+        share_router,
     ):
         app.include_router(protected, prefix=API_PREFIX, dependencies=[authenticated])
     app.include_router(workspace_router, prefix=API_PREFIX)  # guards itself: ticket, then socket

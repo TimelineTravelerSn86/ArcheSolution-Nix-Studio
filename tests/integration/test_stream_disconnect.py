@@ -149,7 +149,9 @@ def test_a_client_that_disconnects_takes_a_sandboxed_cell_with_it(sandboxed_serv
         for line in reply.iter_lines():
             if line.startswith("data: ") and '"stream"' in line:
                 break
-        assert any(marker in cmd for cmd in command_lines())  # it is running, in its sandbox
+        if not any(marker in cmd for cmd in command_lines()):  # running, in its sandbox
+            # it ended early: show what the cell printed, which says why
+            pytest.fail("\n".join([line, *reply.iter_lines()]))
     assert wait_until(lambda: not any(marker in cmd for cmd in command_lines())), (
         "the sandbox outlived its client"
     )

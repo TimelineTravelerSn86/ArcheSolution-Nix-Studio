@@ -346,3 +346,14 @@ def panes(wanted):
         if wanted in found or time.monotonic() > deadline:
             return found.splitlines()
         time.sleep(0.1)
+
+
+def test_a_missing_channel_on_the_server_is_not_reported_as_part_of_the_cells_error():
+    noise = "warning: Nix search path entry '/nix/x/channels' does not exist, ignoring\n"
+    assert own_error(noise + "error: boom\n") == "error: boom\n"
+
+
+def test_cell_state_does_not_need_programmable_completion():
+    from nixstudio.workspace.service import _CELL
+
+    assert "compgen" not in _CELL

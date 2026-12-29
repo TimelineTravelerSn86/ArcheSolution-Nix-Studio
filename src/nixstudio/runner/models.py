@@ -109,6 +109,10 @@ in show 16 value
 _MAY_BUILD = re.compile(r"\b(?:import|derivation|getFlake|scopedImport)\b|<[\w.+-]+(?:/[\w.+-]+)*>")
 _FIRST_ERROR = re.compile(r"^error:", re.MULTILINE)
 _NESTED_ERROR = re.compile(r"^ +(?=error:)", re.MULTILINE)
+# Nix says this on a machine whose NIX_PATH names channels it never had; nothing to do with a cell.
+_NO_SUCH_ENTRY = re.compile(
+    r"^warning: Nix search path entry '[^'\n]*' does not exist, ignoring\n", re.MULTILINE
+)
 
 
 def summarised(request: RunRequest) -> bool:
@@ -130,6 +134,7 @@ def expression_argv(request: RunRequest, option: str) -> list[str]:
 def own_error(errors: str) -> str:
     """Nix's messages without the trace through ``BRIEF_DERIVATIONS``: what was printed before
     the error (warnings, ``builtins.trace``) and the error itself."""
+    errors = _NO_SUCH_ENTRY.sub("", errors)
     first = _FIRST_ERROR.search(errors)
     nested = list(_NESTED_ERROR.finditer(errors))
     if first is None or not nested:

@@ -14,6 +14,7 @@ import pty
 import re
 import secrets
 import shutil
+import string
 import struct
 import sys
 import termios
@@ -103,15 +104,26 @@ _SETUP = (
 )
 _BUSY = _FIND + '[ -d /tmp/nixws-setup.lock ] && echo setup; "$T" -L nixws ls 2>/dev/null; true'
 # Bash cells of one notebook share variables, functions and the current folder, via a file.
+# Puts every variable name in __list. ``compgen`` would be shorter, but a Bash built without
+# programmable completion, such as the one in a Nix build or dev shell, does not have it.
+_LIST_VARIABLES = (
+    "__all() { __list=("
+    + " ".join(f'"${{!{first}@}}"' for first in "_" + string.ascii_letters)
+    + "); }\n"
+)
 _CELL = (
     """__s="/tmp/nixws-cells-$1.sh"; __code=$2; __pin=$3; __registry=$4; set --
-for __v in $(compgen -v); do
+"""
+    + _LIST_VARIABLES
+    + """__all
+for __v in "${__list[@]}"; do
     case $__v in __*) continue ;; esac
     __initial_var=__initial_$__v
     printf -v "$__initial_var" '%s' "$(declare -p "$__v" 2>/dev/null)"
 done
 [ -f "$__s" ] && . "$__s" >/dev/null 2>&1
-for __v in $(compgen -v); do
+__all
+for __v in "${__list[@]}"; do
     case $__v in __*) continue ;; esac
     __loaded_var=__loaded_$__v
     printf -v "$__loaded_var" '%s' "$(declare -p "$__v" 2>/dev/null)"
@@ -130,7 +142,8 @@ __save() {
         if [ -n "$__dir" ]; then NIX_CONF_DIR=$__dir; else unset NIX_CONF_DIR; fi
     fi
     { export -p
-      for __v in $(compgen -v); do
+      __all
+      for __v in "${__list[@]}"; do
           case $__v in __*) continue ;; esac
           __current=$(declare -p "$__v" 2>/dev/null) || continue
           __initial_var=__initial_$__v

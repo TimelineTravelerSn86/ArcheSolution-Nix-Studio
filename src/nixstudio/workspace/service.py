@@ -112,7 +112,8 @@ _LIST_VARIABLES = (
     + "); }\n"
 )
 _CELL = (
-    """__s="/tmp/nixws-cells-$1.sh"; __code=$2; __pin=$3; __registry=$4; set --
+    """__d="$HOME/.cache/nixws/cells"; mkdir -p "$__d"; __s="$__d/$1.sh"
+__code=$2; __pin=$3; __registry=$4; set --
 """
     + _LIST_VARIABLES
     + """__all
@@ -180,7 +181,22 @@ done
     && "$T" -L nixws send-keys -t "=$1:" Enter && echo ok"""
 )
 # What the session $1 is running in the foreground.
-_PANE = _FIND + '"$T" -L nixws display-message -p -t "=$1:" "#{pane_current_command}"'
+# On gVisor, tmux's #{pane_current_command} can stay stuck at pane_start_command's first word
+# (e.g. "env"); /proc/<pane_pid>/stat's tpgid gives the live foreground process group leader.
+_PANE = (
+    _FIND
+    + """p=$("$T" -L nixws display-message -p -t "=$1:" "#{pane_pid}") || exit 1
+if [ -r "/proc/$p/stat" ]; then
+    st=$(cat "/proc/$p/stat")
+    st=${st##*) }
+    read -r _ _ _ _ _ tpgid _ <<<"$st"
+    if [ -n "$tpgid" ] && [ "$tpgid" -gt 0 ] && [ -r "/proc/$tpgid/comm" ]; then
+        cat "/proc/$tpgid/comm"; exit 0
+    fi
+fi
+"$T" -L nixws display-message -p -t "=$1:" "#{pane_current_command}"
+"""
+)
 # Records the process group of a cell, so that stopping it can end everything it started.
 _TRACKED = 'echo $$ >"/tmp/nixws-run-$1"; shift; exec "$@"'
 _STOP = 'kill -KILL -- "-$(cat "/tmp/nixws-run-$1")"'
@@ -283,7 +299,7 @@ class DockerSandbox:
             *("--cap-drop", "ALL", *caps, "--security-opt", "no-new-privileges"),
             *("--memory", memory, "--cpus", cpus, "--pids-limit", "512"),
             *("-v", f"{n}-nix:/nix", "-v", f"{n}-home:/root", "-w", "/root"),
-            *("-e", f"NIX_CONFIG={nix}", c.image, "sleep", "infinity"),
+            *("-e", "HOME=/root", "-e", f"NIX_CONFIG={nix}", c.image, "sleep", "infinity"),
         ]
 
     async def start(self, owner: str, box: str) -> None:
@@ -309,10 +325,13 @@ class DockerSandbox:
     async def setup(self, owner: str, box: str) -> None:
         n = self.name(owner, box)
         if not (await self._docker("exec", n, "sh", "-c", _NEEDS_TMUX))[0]:
-            await self._docker("exec", "-d", n, "sh", "-c", _SETUP)
+            await self._docker("exec", "-d", "-e", "HOME=/root", n, "sh", "-c", _SETUP)
 
     def exec_argv(self, owner: str, box: str, *flags: str) -> list[str]:
-        return ["docker", "exec", *flags, "-w", "/root", self.name(owner, box)]
+        return [
+            *("docker", "exec", *flags, "-w", "/root", "-e", "HOME=/root"),
+            self.name(owner, box),
+        ]
 
     async def stop(self, owner: str, box: str) -> None:
         await self._docker("stop", "-t", "3", self.name(owner, box))

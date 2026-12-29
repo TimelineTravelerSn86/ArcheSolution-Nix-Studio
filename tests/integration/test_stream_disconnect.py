@@ -108,7 +108,9 @@ def test_a_client_that_disconnects_cancels_the_run_and_kills_the_process(server)
     body = {"code": "echo $$; sleep 60", "kind": "bash"}
     pid = None
     with httpx.stream("POST", f"{server}/api/run/stream", json=body, timeout=20) as response:
-        for line in response.iter_lines():
+        # keep the iterator: dropping it closes the connection, which cancels the run
+        lines = response.iter_lines()
+        for line in lines:
             if line.startswith("data: ") and '"stream"' in line:
                 pid = int(json.loads(line[6:])["text"])
                 break
@@ -146,12 +148,13 @@ def test_a_client_that_disconnects_takes_a_sandboxed_cell_with_it(sandboxed_serv
     marker = "sleep 61.37"
     body = {"code": f"echo started; {marker}", "kind": "bash"}
     with httpx.stream("POST", f"{sandboxed_server}/api/run/stream", json=body, timeout=20) as reply:
-        for line in reply.iter_lines():
+        lines = reply.iter_lines()  # kept, for the same reason as above
+        for line in lines:
             if line.startswith("data: ") and '"stream"' in line:
                 break
         if not any(marker in cmd for cmd in command_lines()):  # running, in its sandbox
             # it ended early: show what the cell printed, which says why
-            pytest.fail("\n".join([line, *reply.iter_lines()]))
+            pytest.fail("\n".join([line, *lines]))
     assert wait_until(lambda: not any(marker in cmd for cmd in command_lines())), (
         "the sandbox outlived its client"
     )

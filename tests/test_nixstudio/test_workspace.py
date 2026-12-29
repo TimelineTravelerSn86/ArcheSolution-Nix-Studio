@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import time
 from concurrent import futures
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -126,8 +125,10 @@ def test_other_accounts_get_no_ticket(monkeypatch):
 
 
 def test_the_container_is_locked_down():
-    args = DockerSandbox().run_args("u1")
+    sandbox = DockerSandbox()
+    args = sandbox.run_args("u1")
     assert "--privileged" not in args and "no-new-privileges" in args and "runsc" in args
+    assert "HOME=/root" in args and "HOME=/root" in sandbox.exec_argv("u1", "main")
 
 
 def test_files_can_be_written_read_and_listed(monkeypatch, tmp_path):
@@ -252,7 +253,8 @@ def test_bash_cells_remember_earlier_cells(monkeypatch, tmp_path):
     bash_env = tmp_path / "bash-env"
     bash_env.write_text("NIXSTUDIO_TEST_GREETING=ambient\n")
     monkeypatch.setenv("BASH_ENV", str(bash_env))
-    state = Path("/tmp") / f"nixws-cells-{hashlib.sha256(b'').hexdigest()[:16]}.sh"
+    monkeypatch.setenv("HOME", str(tmp_path))
+    state = tmp_path / ".cache" / "nixws" / "cells" / f"{hashlib.sha256(b'').hexdigest()[:16]}.sh"
     state.unlink(missing_ok=True)
     try:
         with client(monkeypatch) as api:
@@ -309,4 +311,5 @@ def test_tmux_setup_is_detached_so_closing_a_tab_cannot_stop_it():
 
     sandbox._docker = docker
     asyncio.run(sandbox.start("u1", "main"))
-    assert calls[-1][:2] == ("exec", "-d") and "nixpkgs#tmux" in calls[-1][-1]
+    assert calls[-1][:2] == ("exec", "-d") and "HOME=/root" in calls[-1]
+    assert "nixpkgs#tmux" in calls[-1][-1]

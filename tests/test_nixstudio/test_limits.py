@@ -304,7 +304,8 @@ def test_the_sandbox_adapter_says_it_in_the_runners_words():
     asyncio.run(main())
 
 
-def test_a_locked_bash_cell_does_not_leave_the_pin_behind():
+def test_a_locked_bash_cell_does_not_leave_the_pin_behind(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
     service = WorkspaceApi(sandbox=LocalShell()).service
     runner = CellRunner(service, "me", "pin-test")
     show = 'keep=${keep:-mine}; echo "$keep ${NIX_PATH-unset}"'
@@ -315,7 +316,6 @@ def test_a_locked_bash_cell_does_not_leave_the_pin_behind():
         after = await run(RunRequest(show, CellKind.BASH), Limits(20, 4096))
         return locked.stdout, after.stdout
 
-    subprocess.run(["rm", "-f", f"/tmp/nixws-cells-{runner.state}.sh"], check=True)
     locked, after = asyncio.run(main())
     assert locked == f"mine nixpkgs={STORE}\n"
     assert after.startswith("mine ") and STORE not in after

@@ -2,6 +2,7 @@
   languages.python = {
     enable = true;
     package = pkgs.python314;
+    venv.enable = true; # recommended by devenv so .devenv/state/venv is activated on shell entry
     uv = {
       enable = true;
       sync = {
@@ -13,7 +14,6 @@
   };
 
   env = {
-    UV_PYTHON_DOWNLOADS = "never"; # always use the Nix-provided interpreter
     PYTHONDONTWRITEBYTECODE = "1";
     PYTHONUNBUFFERED = "1";
   };

@@ -1,5 +1,7 @@
 # docker compose up --build
 # Put secrets (OAuth client secrets) in a file called .env next to this one; compose reads it.
+# For full real-sandbox + Postgres + Redis + isolated Docker worker deployment, see:
+#   docker compose -f compose.worker.yaml up --build
 services:
   nixstudio:
     build: .
@@ -16,6 +18,10 @@ services:
       ARCHE_AUTH_GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       ARCHE_AUTH_GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       ARCHE_AUTH_GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      ARCHE_LOG_FORMAT: ${ARCHE_LOG_FORMAT:-json}
+      ARCHE_LOG_LEVEL: ${ARCHE_LOG_LEVEL:-info}
+      ARCHE_LOG_TO_FILE: ${ARCHE_LOG_TO_FILE:-false}
+      ARCHE_LOG_DIR: ${ARCHE_LOG_DIR:-/data/logs}
     restart: unless-stopped
     # a read-only root file system; the runner's scratch folders go to a tmpfs
     read_only: true

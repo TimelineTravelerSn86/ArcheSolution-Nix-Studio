@@ -1,0 +1,113 @@
+# Production-style split topology:
+#   - api:    public FastAPI server (NO docker.sock mount, read-only rootfs)
+#   - worker: dedicated sandbox worker holding Docker CLI access on an internal network
+#   - redis:  shared tickets, socket counters, cancellation tokens, and rate limits
+#   - db:     Postgres backing database (set POSTGRES_PASSWORD and WORKER_TOKEN in .env)
+#
+# Build the purpose-built sandbox image first:
+#   docker build -t nixstudio-sandbox:latest -f deploy/sandbox/Dockerfile deploy/sandbox
+# Then start:
+#   docker compose -f compose.worker.yaml up --build
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - nixstudio-data:/data
+    environment:
+      ARCHE_AUTH_PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8000}
+      ARCHE_AUTH_FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+      ARCHE_AUTH_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      ARCHE_AUTH_GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      ARCHE_AUTH_GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      ARCHE_AUTH_GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      ARCHE_TELEMETRY_METRICS_TOKEN: ${METRICS_TOKEN:-}
+      ARCHE_WORKSPACE_MODE: worker
+      ARCHE_WORKSPACE_WORKER_URL: http://worker:8081
+      ARCHE_WORKSPACE_WORKER_TOKEN: ${WORKER_TOKEN:?set WORKER_TOKEN in .env}
+      ARCHE_WORKSPACE_IMAGE: ${SANDBOX_IMAGE:-nixstudio-sandbox:latest}
+      ARCHE_REDIS_URL: redis://redis:6379/0
+      ARCHE_LIMITS_STORE: redis
+      ARCHE_DB_URL: ${DB_URL:-}
+      ARCHE_DB_PATH: /data/arche.sqlite3
+      ARCHE_LOG_FORMAT: json
+      ARCHE_LOG_LEVEL: ${ARCHE_LOG_LEVEL:-info}
+      ARCHE_LOG_TO_FILE: ${ARCHE_LOG_TO_FILE:-false}
+      ARCHE_LOG_DIR: /data/logs
+    depends_on:
+      worker:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - edge
+      - internal
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+  worker:
+    build:
+      context: .
+      dockerfile: deploy/worker/Dockerfile
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      ARCHE_WORKER_TOKEN: ${WORKER_TOKEN:?set WORKER_TOKEN in .env}
+      ARCHE_WORKSPACE_IMAGE: ${SANDBOX_IMAGE:-nixstudio-sandbox:latest}
+      ARCHE_WORKSPACE_RUNTIME: ${SANDBOX_RUNTIME:-runsc}
+      ARCHE_WORKSPACE_NETWORK: ${SANDBOX_NETWORK:-nixws}
+      ARCHE_WORKSPACE_EGRESS_POLICY: ${SANDBOX_EGRESS_POLICY:-public}
+      ARCHE_WORKSPACE_STORAGE_OPT: ${SANDBOX_STORAGE_OPT:-}
+      ARCHE_WORKSPACE_USE_AGENT: auto
+    networks:
+      - internal
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - internal
+    restart: unless-stopped
+
+  db:
+    image: postgres:17-alpine
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_DB: nixstudio
+      POSTGRES_USER: nixstudio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+    volumes:
+      - nixstudio-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nixstudio -d nixstudio"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - internal
+    restart: unless-stopped
+
+networks:
+  edge:
+  internal:
+    internal: true
+
+volumes:
+  nixstudio-data:
+  nixstudio-pg:

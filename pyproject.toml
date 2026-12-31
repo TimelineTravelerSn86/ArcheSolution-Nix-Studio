@@ -15,8 +15,10 @@ dependencies = [
 arche = "arche.cli:main"
 
 [project.optional-dependencies]
-# only for arche.ext.redis, which Nix Studio does not use (see docs/nix-studio/step-11.md)
+# for arche.ext.redis and Redis-backed workspace coordination / rate limits
 redis = ["redis>=8.1.0"]
+# for arche.ext.database Postgres backend (db_url=postgresql://...)
+postgres = ["psycopg[binary]>=3.2"]
 
 [dependency-groups]
 # ruff is provided by Nix on purpose (hooks, scripts and CI share one version)
@@ -83,6 +85,7 @@ addopts = "-ra --strict-markers"
 testpaths = ["tests"]
 markers = [
     "real_nix: needs a real Nix installation (run in the real-nix CI job)",
-  "integration: needs Redis (run `devenv --profile redis up` first)",
-  "e2e: needs the full stack",
+    "docker: needs a real Docker daemon (run in the docker-sandbox CI job)",
+    "integration: needs Redis (run `devenv --profile redis up` first)",
+    "e2e: needs the full stack",
 ]

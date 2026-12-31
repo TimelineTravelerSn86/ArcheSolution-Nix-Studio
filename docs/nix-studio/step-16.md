@@ -13,7 +13,10 @@ workspace. `sandbox` defaults to `main`.
 | `POST /api/projects/{name}/rename` | `{sandbox, to}` | 204; 409 if taken |
 | `POST /api/projects/{name}/search` | `{sandbox, kind: "packages" \| "options", term}` | `[{name, version, description}]`, at most 40. For options `version` is the type |
 | `POST /api/projects/{name}/problems` | `{sandbox}` | `[{file, line, column, message}]`; `line` 0 if unknown |
-| `GET /api/projects/{name}/download` | `?what=source\|result&sandbox` | a file: use a plain link |
+| `GET /api/projects/{name}/jobs` | `?sandbox&status&limit` | recent build/command job records (`JobOut[]`) |
+| `GET /api/projects/{name}/jobs/{job_id}` | `?sandbox` | status, exit code, `store_path`, `log_tail` |
+| `POST /api/projects/{name}/jobs/{job_id}/cancel` | `{sandbox}` | cancel running job and return updated `JobOut` |
+| `GET /api/projects/{name}/download` | `?what=source\|result&sandbox` | a file: `result` comes from `~/projects/{name}/result` |
 | `DELETE /api/workspace/file` | `?path&sandbox` | 204; files only |
 | `POST /api/workspace/file/rename` | `{sandbox, path, to}` | 204; never overwrites |
 | `POST /api/notebooks/{id}/share` | | 201 `{token}` |
@@ -54,6 +57,6 @@ setting does nothing. Try it on a test server first. In a new sandbox this must 
 ## Limits
 
 - Search matches names, not descriptions. It uses the nixpkgs the project locks.
-- `download?what=result` sends `~/result`, the last build of any project in that sandbox.
+- `download?what=result` sends `~/projects/{name}/result`, strictly scoped per project.
 - NixOS configurations can be evaluated, not booted: VM tests need KVM, which gVisor lacks.
 - There is no language server; `problems` finds syntax errors and undefined names.

@@ -8,6 +8,7 @@ and the terminal never need to know that accounts exist.
 from __future__ import annotations
 
 from nixstudio.notebooks import NotebooksProtocol
+from nixstudio.project import ProjectProtocol
 from nixstudio.share import ShareProtocol
 from nixstudio.terminal import SessionNotFoundError, TerminalProtocol
 from nixstudio.workspace import WorkspaceProtocol
@@ -66,3 +67,15 @@ class ShareEraser:
 
     async def erase_owner(self, owner: str) -> int:
         return await self._share.erase_owner(owner)
+
+
+class ProjectEraser:
+    """Deletes every persisted build/job record an owner has."""
+
+    name = "projects"
+
+    def __init__(self, projects: ProjectProtocol) -> None:
+        self._projects = projects
+
+    async def erase_owner(self, owner: str) -> int:
+        return await self._projects.erase_owner(owner)

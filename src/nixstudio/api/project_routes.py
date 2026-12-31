@@ -1,4 +1,4 @@
-"""Flake projects: list, create, import, inspect, and run a command in their terminal."""
+"""Flake projects: list, create, import, inspect, run commands, and query build jobs."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from dataclasses import asdict
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -14,7 +14,7 @@ from arche.hosts.fastapi import Provide
 from nixstudio.api.deps import RUNS_CODE
 from nixstudio.api.limits import rate_limited
 from nixstudio.api.workspace_routes import Owner
-from nixstudio.project import Action, ProjectProtocol
+from nixstudio.project import Action, JobStatus, ProjectProtocol
 
 router = APIRouter(tags=["projects"])
 Service = Annotated[ProjectProtocol, Provide(ProjectProtocol)]
@@ -72,70 +72,25 @@ class DetailsOut(BaseModel):
 class StartedOut(BaseModel):
     session: str
     command: str
+    job_id: str | None = None
 
 
-@router.get("/projects/templates", response_model=list[TemplateOut], summary="Starting points")
-async def templates(projects: Service) -> list[dict[str, Any]]:
-    return [
-        {"id": t.id, "title": t.title, "summary": t.summary, "files": [p for p, _ in t.files]}
-        for t in projects.templates()
-    ]
-
-
-@router.get("/projects", response_model=list[str], summary="Projects in a sandbox")
-async def list_projects(owner: Owner, projects: Service, sandbox: str = "main") -> list[str]:
-    return await projects.names(owner, sandbox)
-
-
-@router.post(
-    "/projects",
-    status_code=201,
-    response_model=list[str],
-    summary="Create a project from a template",
-    openapi_extra=RUNS_CODE,
-    dependencies=[rate_limited("run")],
-)
-async def create_project(body: NewProject, owner: Owner, projects: Service) -> list[str]:
-    await projects.create(owner, body.sandbox, body.name, body.template)
-    return await projects.names(owner, body.sandbox)
-
-
-@router.post(
-    "/projects/import",
-    status_code=202,
-    response_model=StartedOut,
-    summary="Clone a Git repository in a terminal",
-    openapi_extra=RUNS_CODE,
-    dependencies=[rate_limited("run")],
-)
-async def import_project(body: Import, owner: Owner, projects: Service) -> dict[str, str]:
-    return asdict(await projects.clone(owner, body.sandbox, body.name, body.url))
-
-
-@router.post(
-    "/projects/{name}/inspect",
-    response_model=DetailsOut,
-    summary="Outputs and locked inputs of a flake",
-    openapi_extra=RUNS_CODE,  # evaluates Nix code
-    dependencies=[rate_limited("run")],
-)
-async def inspect_project(
-    name: str, body: Where, owner: Owner, projects: Service
-) -> dict[str, Any]:
-    return asdict(await projects.inspect(owner, body.sandbox, name))
-
-
-@router.post(
-    "/projects/{name}/run",
-    status_code=202,
-    response_model=StartedOut,
-    summary="Type a Nix command into the project's terminal",
-    openapi_extra=RUNS_CODE,
-    dependencies=[rate_limited("run")],
-)
-async def run_project(name: str, body: Run, owner: Owner, projects: Service) -> dict[str, str]:
-    started = await projects.run(owner, body.sandbox, name, body.action, body.output)
-    return asdict(started)
+class JobOut(BaseModel):
+    id: str
+    owner: str
+    sandbox: str
+    project: str
+    action: str
+    output: str
+    session: str
+    command: str
+    status: JobStatus
+    started_at: float
+    finished_at: float | None = None
+    exit_code: int | None = None
+    log_tail: str = ""
+    store_path: str = ""
+    error: str = ""
 
 
 class Rename(Where):
@@ -160,11 +115,124 @@ class ProblemOut(BaseModel):
     message: str
 
 
+@router.get("/projects/templates", response_model=list[TemplateOut], summary="Starting points")
+async def templates(projects: Service) -> list[dict[str, Any]]:
+    return [
+        {"id": t.id, "title": t.title, "summary": t.summary, "files": [p for p, _ in t.files]}
+        for t in projects.templates()
+    ]
+
+
+@router.get("/projects", response_model=list[str], summary="Projects in a sandbox")
+async def list_projects(owner: Owner, projects: Service, sandbox: str = "main") -> list[str]:
+    return await projects.names(owner, sandbox)
+
+
+@router.post(
+    "/projects",
+    status_code=201,
+    response_model=list[str],
+    summary="Create a project from a template",
+    openapi_extra=RUNS_CODE,
+    dependencies=[rate_limited("run")],
+)
+async def create_project(body: NewProject, owner: Owner, projects: Service) -> list[str]:
+    return await projects.create_and_list(owner, body.sandbox, body.name, body.template)
+
+
+@router.post(
+    "/projects/import",
+    status_code=202,
+    response_model=StartedOut,
+    summary="Clone a Git repository in a terminal",
+    openapi_extra=RUNS_CODE,
+    dependencies=[rate_limited("run")],
+)
+async def import_project(body: Import, owner: Owner, projects: Service) -> dict[str, Any]:
+    return asdict(await projects.clone(owner, body.sandbox, body.name, body.url))
+
+
+@router.post(
+    "/projects/{name}/inspect",
+    response_model=DetailsOut,
+    summary="Outputs and locked inputs of a flake",
+    openapi_extra=RUNS_CODE,  # evaluates Nix code
+    dependencies=[rate_limited("run")],
+)
+async def inspect_project(
+    name: str, body: Where, owner: Owner, projects: Service
+) -> dict[str, Any]:
+    return asdict(await projects.inspect(owner, body.sandbox, name))
+
+
+@router.post(
+    "/projects/{name}/run",
+    status_code=202,
+    response_model=StartedOut,
+    summary="Type a Nix command into the project's terminal",
+    openapi_extra=RUNS_CODE,
+    dependencies=[rate_limited("run")],
+)
+async def run_project(name: str, body: Run, owner: Owner, projects: Service) -> dict[str, Any]:
+    started = await projects.run(owner, body.sandbox, name, body.action, body.output)
+    return asdict(started)
+
+
+@router.get(
+    "/projects/{name}/jobs",
+    response_model=list[JobOut],
+    summary="Recent build and command jobs for a project",
+)
+async def list_project_jobs(
+    name: str,
+    owner: Owner,
+    projects: Service,
+    sandbox: str = "main",
+    status: JobStatus | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> list[dict[str, Any]]:
+    items = await projects.jobs(owner, sandbox, name, status=status, limit=limit)
+    return [asdict(j) for j in items]
+
+
+@router.get(
+    "/projects/{name}/jobs/{job_id}",
+    response_model=JobOut,
+    summary="Status, exit code, store path, and log tail for one job",
+)
+async def get_project_job(
+    name: str,
+    job_id: str,
+    owner: Owner,
+    projects: Service,
+    sandbox: str = "main",
+) -> dict[str, Any]:
+    return asdict(await projects.job(owner, sandbox, name, job_id))
+
+
+@router.post(
+    "/projects/{name}/jobs/{job_id}/cancel",
+    response_model=JobOut,
+    summary="Cancel a running project job",
+    openapi_extra=RUNS_CODE,
+    dependencies=[rate_limited("workspace")],
+)
+async def cancel_project_job(
+    name: str,
+    job_id: str,
+    body: Where,
+    owner: Owner,
+    projects: Service,
+) -> dict[str, Any]:
+    return asdict(await projects.cancel_job(owner, body.sandbox, name, job_id))
+
+
 @router.delete(
     "/projects/{name}",
     status_code=204,
     summary="Delete a project and its files",
     openapi_extra=RUNS_CODE,
+    dependencies=[rate_limited("workspace")],
 )
 async def delete_project(name: str, owner: Owner, projects: Service, sandbox: str = "main") -> None:
     await projects.delete(owner, sandbox, name)
@@ -175,6 +243,7 @@ async def delete_project(name: str, owner: Owner, projects: Service, sandbox: st
     status_code=204,
     summary="Rename a project",
     openapi_extra=RUNS_CODE,
+    dependencies=[rate_limited("workspace")],
 )
 async def rename_project(name: str, body: Rename, owner: Owner, projects: Service) -> None:
     await projects.rename(owner, body.sandbox, name, body.to)
@@ -185,6 +254,7 @@ async def rename_project(name: str, body: Rename, owner: Owner, projects: Servic
     response_model=list[ProblemOut],
     summary="Syntax errors and undefined names",
     openapi_extra=RUNS_CODE,
+    dependencies=[rate_limited("run")],
 )
 async def project_problems(
     name: str, body: Where, owner: Owner, projects: Service
@@ -209,7 +279,7 @@ async def search_project(
 @router.get(
     "/projects/{name}/download",
     response_class=StreamingResponse,
-    summary="The source, or the last build's result",
+    summary="The project's source, or this project's last build result",
     dependencies=[rate_limited("run")],
 )
 async def download_project(

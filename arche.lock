@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "generation": "kdp90blnq95p7kp4ischcs2wmg5j0v9f-arche",
+  "generation": "8csf18m1cc1594flwjdfx4zxnskggps5-arche",
   "extensions": {
     "arche.ext.database": {
       "module": "arche.ext.database",
@@ -18,6 +18,7 @@
       "provides": ["arche.limits.protocols:LimitsProtocol"],
       "optional": [
         "arche.ext.database.protocols:DatabaseProtocol",
+        "arche.ext.redis.protocols:RedisProtocol",
         "arche.limits.protocols:LimitsSettings",
         "arche.logging.protocols:LoggerProtocol",
         "arche.telemetry.protocols:TelemetryProtocol"
@@ -79,12 +80,14 @@
         "arche.telemetry.protocols:TelemetryProtocol",
         "nixstudio.auth.protocols:AuthSettings",
         "nixstudio.notebooks.protocols:NotebooksProtocol",
+        "nixstudio.project.protocols:ProjectProtocol",
         "nixstudio.share.protocols:ShareProtocol",
         "nixstudio.terminal.protocols:TerminalProtocol",
         "nixstudio.workspace.protocols:WorkspaceProtocol"
       ],
       "deferred": [
         "nixstudio.notebooks.protocols:NotebooksProtocol",
+        "nixstudio.project.protocols:ProjectProtocol",
         "nixstudio.share.protocols:ShareProtocol",
         "nixstudio.terminal.protocols:TerminalProtocol",
         "nixstudio.workspace.protocols:WorkspaceProtocol"
@@ -157,6 +160,9 @@
       "version": "0.2.0",
       "provides": ["nixstudio.project.protocols:ProjectProtocol"],
       "optional": [
+        "arche.ext.database.protocols:DatabaseProtocol",
+        "arche.logging.protocols:LoggerProtocol",
+        "arche.telemetry.protocols:TelemetryProtocol",
         "nixstudio.project.protocols:ProjectSettings",
         "nixstudio.workspace.protocols:WorkspaceProtocol"
       ],
@@ -207,16 +213,22 @@
       "module": "nixstudio.workspace",
       "version": "0.4.0",
       "provides": ["nixstudio.workspace.protocols:WorkspaceProtocol"],
-      "optional": ["nixstudio.workspace.protocols:WorkspaceSettings"]
+      "optional": [
+        "arche.ext.redis.protocols:RedisProtocol",
+        "arche.logging.protocols:LoggerProtocol",
+        "arche.telemetry.protocols:TelemetryProtocol",
+        "nixstudio.workspace.protocols:WorkspaceSettings"
+      ]
     }
   },
   "contracts": {
     "arche.ext.database.protocols:DatabaseProtocol": {
       "applied_migrations": {"kind": "method", "returns": "tuple[AppliedMigration, ...]"},
+      "dialect": {"kind": "property", "returns": "str"},
       "is_open": {"kind": "property", "returns": "bool"},
       "path": {"kind": "property", "returns": "str"},
       "ping": {"kind": "method", "returns": "float"},
-      "read": {"kind": "method", "returns": "AbstractContextManager[sqlite3.Connection]"},
+      "read": {"kind": "method", "returns": "AbstractContextManager[Any]"},
       "register_migrations": {
         "kind": "method",
         "parameters": [
@@ -239,14 +251,28 @@
         "parameters": [{"name": "module", "kind": "either", "type": "str"}],
         "returns": "int"
       },
-      "transaction": {"kind": "method", "returns": "AbstractContextManager[sqlite3.Connection]"}
+      "sql": {
+        "kind": "method",
+        "parameters": [{"name": "query", "kind": "either", "type": "str"}],
+        "returns": "str"
+      },
+      "transaction": {"kind": "method", "returns": "AbstractContextManager[Any]"}
     },
     "arche.ext.database.protocols:DatabaseSettings": {
       "db_auto_migrate": {"kind": "property", "returns": "bool"},
+      "db_backend": {"kind": "property", "returns": "str"},
       "db_busy_timeout": {"kind": "property", "returns": "float"},
       "db_foreign_keys": {"kind": "property", "returns": "bool"},
       "db_path": {"kind": "property", "returns": "str"},
+      "db_url": {"kind": "property", "returns": "str"},
       "db_wal": {"kind": "property", "returns": "bool"}
+    },
+    "arche.ext.redis.protocols:RedisProtocol": {
+      "client": {"kind": "property", "returns": "Any"},
+      "ping": {"kind": "async method", "returns": "float"},
+      "reconnect": {"kind": "async method", "returns": "None"},
+      "status": {"kind": "property", "returns": "Status"},
+      "url": {"kind": "property", "returns": "str"}
     },
     "arche.limits.protocols:LimitsProtocol": {
       "acquire": {
@@ -1179,6 +1205,16 @@
       "notebooks_store_outputs": {"kind": "property", "returns": "bool"}
     },
     "nixstudio.project.protocols:ProjectProtocol": {
+      "cancel_job": {
+        "kind": "async method",
+        "parameters": [
+          {"name": "owner", "kind": "either", "type": "str"},
+          {"name": "box", "kind": "either", "type": "str"},
+          {"name": "name", "kind": "either", "type": "str"},
+          {"name": "job_id", "kind": "either", "type": "str"}
+        ],
+        "returns": "ProjectJob"
+      },
       "clone": {
         "kind": "async method",
         "parameters": [
@@ -1199,6 +1235,16 @@
         ],
         "returns": "None"
       },
+      "create_and_list": {
+        "kind": "async method",
+        "parameters": [
+          {"name": "owner", "kind": "either", "type": "str"},
+          {"name": "box", "kind": "either", "type": "str"},
+          {"name": "name", "kind": "either", "type": "str"},
+          {"name": "template", "kind": "either", "type": "str"}
+        ],
+        "returns": "list[str]"
+      },
       "delete": {
         "kind": "async method",
         "parameters": [
@@ -1218,6 +1264,11 @@
         ],
         "returns": "tuple[str, AsyncGenerator[bytes]]"
       },
+      "erase_owner": {
+        "kind": "async method",
+        "parameters": [{"name": "owner", "kind": "either", "type": "str"}],
+        "returns": "int"
+      },
       "inspect": {
         "kind": "async method",
         "parameters": [
@@ -1226,6 +1277,27 @@
           {"name": "name", "kind": "either", "type": "str"}
         ],
         "returns": "Details"
+      },
+      "job": {
+        "kind": "async method",
+        "parameters": [
+          {"name": "owner", "kind": "either", "type": "str"},
+          {"name": "box", "kind": "either", "type": "str"},
+          {"name": "name", "kind": "either", "type": "str"},
+          {"name": "job_id", "kind": "either", "type": "str"}
+        ],
+        "returns": "ProjectJob"
+      },
+      "jobs": {
+        "kind": "async method",
+        "parameters": [
+          {"name": "owner", "kind": "either", "type": "str"},
+          {"name": "box", "kind": "either", "type": "str"},
+          {"name": "name", "kind": "either", "type": "str"},
+          {"name": "status", "kind": "keyword", "default": true, "type": "JobStatus | None"},
+          {"name": "limit", "kind": "keyword", "default": true, "type": "int"}
+        ],
+        "returns": "list[ProjectJob]"
       },
       "names": {
         "kind": "async method",
@@ -1280,6 +1352,7 @@
     },
     "nixstudio.project.protocols:ProjectSettings": {
       "project_download_mb": {"kind": "property", "returns": "int"},
+      "project_max_concurrent_jobs": {"kind": "property", "returns": "int"},
       "project_nixpkgs": {"kind": "property", "returns": "str"}
     },
     "nixstudio.runner.protocols:RunnerProtocol": {
@@ -1444,6 +1517,21 @@
       "terminal_user": {"kind": "property", "returns": "str"}
     },
     "nixstudio.workspace.protocols:WorkspaceProtocol": {
+      "acquire_socket": {
+        "kind": "async method",
+        "parameters": [{"name": "owner", "kind": "either", "type": "str"}],
+        "returns": "bool"
+      },
+      "agent": {
+        "kind": "async method",
+        "parameters": [
+          {"name": "owner", "kind": "either", "type": "str"},
+          {"name": "box", "kind": "either", "type": "str"},
+          {"name": "request", "kind": "either", "type": "dict[str, Any]"},
+          {"name": "timeout", "kind": "either", "default": true, "type": "int"}
+        ],
+        "returns": "dict[str, Any] | None"
+      },
       "allows": {
         "kind": "method",
         "parameters": [{"name": "kind", "kind": "either", "type": "str"}],
@@ -1509,6 +1597,7 @@
         ],
         "returns": "Any"
       },
+      "max_session_seconds": {"kind": "property", "returns": "int"},
       "open": {
         "kind": "async method",
         "parameters": [
@@ -1529,9 +1618,14 @@
         "returns": "None"
       },
       "redeem": {
-        "kind": "method",
+        "kind": "async method",
         "parameters": [{"name": "key", "kind": "either", "type": "str"}],
         "returns": "str | None"
+      },
+      "release_socket": {
+        "kind": "async method",
+        "parameters": [{"name": "owner", "kind": "either", "type": "str"}],
+        "returns": "None"
       },
       "sessions": {
         "kind": "method",
@@ -1544,7 +1638,7 @@
         "returns": "list[dict[str, str]]"
       },
       "ticket": {
-        "kind": "method",
+        "kind": "async method",
         "parameters": [{"name": "owner", "kind": "either", "type": "str"}],
         "returns": "str"
       },
@@ -1565,14 +1659,22 @@
       "workspace_cpus": {"kind": "property", "returns": "str"},
       "workspace_disk_gb": {"kind": "property", "returns": "int"},
       "workspace_dns": {"kind": "property", "returns": "str"},
+      "workspace_egress_policy": {"kind": "property", "returns": "str"},
       "workspace_idle": {"kind": "property", "returns": "int"},
       "workspace_image": {"kind": "property", "returns": "str"},
       "workspace_max_active": {"kind": "property", "returns": "int"},
       "workspace_max_sandboxes": {"kind": "property", "returns": "int"},
+      "workspace_max_session_seconds": {"kind": "property", "returns": "int"},
       "workspace_max_sessions": {"kind": "property", "returns": "int"},
+      "workspace_max_sockets": {"kind": "property", "returns": "int"},
       "workspace_memory": {"kind": "property", "returns": "str"},
+      "workspace_mode": {"kind": "property", "returns": "str"},
       "workspace_network": {"kind": "property", "returns": "str"},
-      "workspace_runtime": {"kind": "property", "returns": "str"}
+      "workspace_runtime": {"kind": "property", "returns": "str"},
+      "workspace_storage_opt": {"kind": "property", "returns": "str"},
+      "workspace_use_agent": {"kind": "property", "returns": "str"},
+      "workspace_worker_token": {"kind": "property", "returns": "str"},
+      "workspace_worker_url": {"kind": "property", "returns": "str"}
     }
   },
   "connections": [
@@ -1666,6 +1768,12 @@
       "consumer": "nixstudio.auth",
       "protocol": "nixstudio.notebooks.protocols:NotebooksProtocol",
       "provider": "nixstudio.notebooks",
+      "deferred": true
+    },
+    {
+      "consumer": "nixstudio.auth",
+      "protocol": "nixstudio.project.protocols:ProjectProtocol",
+      "provider": "nixstudio.project",
       "deferred": true
     },
     {
@@ -1792,6 +1900,21 @@
     },
     {
       "consumer": "nixstudio.project",
+      "protocol": "arche.ext.database.protocols:DatabaseProtocol",
+      "provider": "arche.ext.database"
+    },
+    {
+      "consumer": "nixstudio.project",
+      "protocol": "arche.logging.protocols:LoggerProtocol",
+      "provider": "arche.logging"
+    },
+    {
+      "consumer": "nixstudio.project",
+      "protocol": "arche.telemetry.protocols:TelemetryProtocol",
+      "provider": "arche.telemetry"
+    },
+    {
+      "consumer": "nixstudio.project",
       "protocol": "nixstudio.project.protocols:ProjectSettings",
       "provider": "arche.settings"
     },
@@ -1867,6 +1990,16 @@
     },
     {
       "consumer": "nixstudio.workspace",
+      "protocol": "arche.logging.protocols:LoggerProtocol",
+      "provider": "arche.logging"
+    },
+    {
+      "consumer": "nixstudio.workspace",
+      "protocol": "arche.telemetry.protocols:TelemetryProtocol",
+      "provider": "arche.telemetry"
+    },
+    {
+      "consumer": "nixstudio.workspace",
       "protocol": "nixstudio.workspace.protocols:WorkspaceSettings",
       "provider": "arche.settings"
     }
@@ -1912,9 +2045,11 @@
     "closure_samples": {"owner": "nixstudio.closure", "default": true},
     "closure_weights_top": {"owner": "nixstudio.closure", "default": 20},
     "db_auto_migrate": {"owner": "arche.ext.database", "default": true},
+    "db_backend": {"owner": "arche.ext.database", "default": "auto"},
     "db_busy_timeout": {"owner": "arche.ext.database", "default": 5.0},
     "db_foreign_keys": {"owner": "arche.ext.database", "default": true},
     "db_path": {"owner": "arche.ext.database", "default": "state/arche.sqlite3"},
+    "db_url": {"owner": "arche.ext.database", "default": ""},
     "db_wal": {"owner": "arche.ext.database", "default": true},
     "diff_context_lines": {"owner": "nixstudio.diff", "default": 3},
     "diff_flag_keys": {
@@ -1985,6 +2120,7 @@
     "pool_thread_name_prefix": {"owner": "arche.pool", "default": "arche-pool"},
     "pool_threads": {"owner": "arche.pool", "default": 4},
     "project_download_mb": {"owner": "nixstudio.project", "default": 512},
+    "project_max_concurrent_jobs": {"owner": "nixstudio.project", "default": 2},
     "project_nixpkgs": {"owner": "nixstudio.project", "default": "nixos-26.11"},
     "runner_bash_binary": {"owner": "nixstudio.runner", "default": "bash"},
     "runner_bash_enabled": {"owner": "nixstudio.runner", "default": false},
@@ -2037,13 +2173,21 @@
     "workspace_cpus": {"owner": "nixstudio.workspace", "default": "1"},
     "workspace_disk_gb": {"owner": "nixstudio.workspace", "default": 10},
     "workspace_dns": {"owner": "nixstudio.workspace", "default": "1.1.1.1"},
+    "workspace_egress_policy": {"owner": "nixstudio.workspace", "default": "public"},
     "workspace_idle": {"owner": "nixstudio.workspace", "default": 43200},
     "workspace_image": {"owner": "nixstudio.workspace", "default": "nixos/nix:latest"},
     "workspace_max_active": {"owner": "nixstudio.workspace", "default": 10},
     "workspace_max_sandboxes": {"owner": "nixstudio.workspace", "default": 3},
+    "workspace_max_session_seconds": {"owner": "nixstudio.workspace", "default": 0},
     "workspace_max_sessions": {"owner": "nixstudio.workspace", "default": 8},
+    "workspace_max_sockets": {"owner": "nixstudio.workspace", "default": 16},
     "workspace_memory": {"owner": "nixstudio.workspace", "default": "2g"},
+    "workspace_mode": {"owner": "nixstudio.workspace", "default": "docker"},
     "workspace_network": {"owner": "nixstudio.workspace", "default": "nixws"},
-    "workspace_runtime": {"owner": "nixstudio.workspace", "default": "runsc"}
+    "workspace_runtime": {"owner": "nixstudio.workspace", "default": "runsc"},
+    "workspace_storage_opt": {"owner": "nixstudio.workspace", "default": ""},
+    "workspace_use_agent": {"owner": "nixstudio.workspace", "default": "auto"},
+    "workspace_worker_token": {"owner": "nixstudio.workspace", "default": ""},
+    "workspace_worker_url": {"owner": "nixstudio.workspace", "default": ""}
   }
 }

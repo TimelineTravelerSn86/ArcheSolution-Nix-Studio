@@ -382,7 +382,7 @@ async def test_the_app_registers_a_handler_for_every_family_and_every_router(api
     from nixstudio.scope import ScopeError
     from nixstudio.share import ShareError
     from nixstudio.terminal import TerminalError
-    from nixstudio.workspace import LimitError
+    from nixstudio.workspace import LimitError, WorkspaceError
 
     app = api.app.create_app(standard(settings=SettingsApi(sources=[EnvSource(environ={})])))
     assert set(app.handlers) == {
@@ -397,6 +397,7 @@ async def test_the_app_registers_a_handler_for_every_family_and_every_router(api
         AuthError,
         ScopeError,
         ProjectError,
+        WorkspaceError,
         LimitError,
         ShareError,
     }

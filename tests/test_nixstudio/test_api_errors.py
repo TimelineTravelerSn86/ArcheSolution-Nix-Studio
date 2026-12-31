@@ -61,7 +61,7 @@ from nixstudio.project import ProjectError  # noqa: E402
 from nixstudio.scope import ScopeError  # noqa: E402
 from nixstudio.share import ShareError  # noqa: E402
 from nixstudio.terminal import TerminalError  # noqa: E402
-from nixstudio.workspace import LimitError  # noqa: E402
+from nixstudio.workspace import LimitError, WorkspaceError  # noqa: E402
 
 
 @pytest.mark.parametrize(
@@ -114,6 +114,7 @@ def test_the_app_handles_exactly_these_families_of_error():
         AuthError,
         ScopeError,
         ProjectError,
+        WorkspaceError,
         LimitError,
         ShareError,
     }

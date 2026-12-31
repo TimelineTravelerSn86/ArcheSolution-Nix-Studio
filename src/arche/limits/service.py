@@ -51,6 +51,7 @@ class LimitsService:
         self._log = DeferredLogger()
         self._decisions: Any = None
         self._shared: Any = None  # a DatabaseBuckets when allowances are kept in the database
+        self._redis_store: Any = None  # a RedisBuckets when limits_store == "redis"
         self._shared_errors = 0
         self._shared_failed_at: float | None = None
         self._rules: dict[str, Rule] = {}
@@ -75,8 +76,19 @@ class LimitsService:
         process draws on the same ones. If it fails, this process falls back to its own."""
         self._shared = store
 
+    def use_redis_store(self, store: Any) -> None:
+        """Keep allowances in ``store`` (when ``limits_store`` says "redis")."""
+        self._redis_store = store
+
+    def _active_shared_store(self) -> Any | None:
+        if self._config.store == "database":
+            return self._shared
+        if self._config.store == "redis":
+            return self._redis_store
+        return None
+
     def _uses_shared(self) -> bool:
-        return self._shared is not None and self._config.store == "database"
+        return self._active_shared_store() is not None
 
     @property
     def max_keys(self) -> int:
@@ -85,10 +97,12 @@ class LimitsService:
     @property
     def shared_problem(self) -> str | None:
         """Why shared allowances are not working right now, if they were asked for."""
-        if self._config.store != "database":
-            return None
-        if self._shared is None:
+        if self._config.store == "database" and self._shared is None:
             return "limits_store is database but there is no database to keep them in"
+        if self._config.store == "redis" and self._redis_store is None:
+            return "limits_store is redis but there is no redis connection to keep them in"
+        if self._config.store not in ("database", "redis"):
+            return None
         recent = self._shared_failed_at is not None and time.time() - self._shared_failed_at < 300
         if recent:
             return "the shared allowance store is failing; each process is limiting alone"
@@ -165,8 +179,11 @@ class LimitsService:
     def _take_shared(self, rule: str, key: str, effective: Rule, cost: float) -> Decision | None:
         """One decision from the shared store, or None if it could not be had (the caller then
         decides from this process's own allowance: limiting alone beats not limiting)."""
+        store = self._active_shared_store()
+        if store is None:
+            return None
         try:
-            taken = self._shared.take(
+            taken = store.take(
                 rule,
                 key,
                 capacity=effective.capacity,

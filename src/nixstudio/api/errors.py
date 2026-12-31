@@ -70,6 +70,7 @@ from nixstudio.project import (
     ProjectError,
     ProjectExistsError,
     ProjectInspectError,
+    ProjectJobLimitError,
     ProjectNotFoundError,
 )
 from nixstudio.runner import (
@@ -89,7 +90,16 @@ from nixstudio.terminal import (
     SessionNotFoundError,
     TerminalError,
 )
-from nixstudio.workspace import LimitError, ServerFullError
+from nixstudio.workspace import (
+    InvalidWorkspaceRequestError,
+    LimitError,
+    ServerFullError,
+    SocketLimitError,
+    WorkerUnavailableError,
+    WorkspaceConflictError,
+    WorkspaceError,
+    WorkspaceNotFoundError,
+)
 
 #: Every family of error the API turns into an answer (the app registers a handler for each).
 HANDLED: tuple[type[Exception], ...] = (
@@ -104,6 +114,7 @@ HANDLED: tuple[type[Exception], ...] = (
     AuthError,
     ScopeError,
     ProjectError,
+    WorkspaceError,
     LimitError,
     ShareError,
 )
@@ -146,10 +157,17 @@ _STATUS: tuple[tuple[type[Exception], int], ...] = (
     (ShareNotFoundError, 404),
     (ShareDisabledError, 403),
     (ProjectExistsError, 409),
+    (ProjectJobLimitError, 429),
     (InvalidProjectError, 422),
     (ProjectInspectError, 422),  # Nix could not read the flake
+    (WorkspaceNotFoundError, 404),
+    (InvalidWorkspaceRequestError, 422),
+    (WorkspaceConflictError, 409),
+    (WorkerUnavailableError, 503),
+    (SocketLimitError, 429),
     (ServerFullError, 429),  # before LimitError, which it is a kind of
     (LimitError, 409),
+    (WorkspaceError, 503),
     (EntryNotFoundError, 404),  # no such catalog entry
     (InvalidCatalogRequestError, 422),
     (CatalogUnavailableError, 503),  # injecting needs the notebooks module
@@ -175,7 +193,13 @@ _STATUS: tuple[tuple[type[Exception], int], ...] = (
     (AuthBusyError, 503),  # too many sign-ins in progress
     (AuthUnavailableError, 503),  # no database, or data that could not be erased
 )
-_RETRY = (RunnerBusyError, DatabaseBusyError, ServerFullError)
+_RETRY = (
+    RunnerBusyError,
+    DatabaseBusyError,
+    ServerFullError,
+    SocketLimitError,
+    ProjectJobLimitError,
+)
 
 
 def http_error_for(error: Exception) -> tuple[int, str, dict[str, str]]:

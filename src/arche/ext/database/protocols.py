@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from typing import Any, Protocol, runtime_checkable
@@ -13,6 +12,12 @@ from arche.ext.database.models import AppliedMigration, Migration
 @runtime_checkable
 class DatabaseSettings(Protocol):
     """The settings this module reserves (missing keys fall back to ``DatabaseConfig``)."""
+
+    @property
+    def db_backend(self) -> str: ...
+
+    @property
+    def db_url(self) -> str: ...
 
     @property
     def db_path(self) -> str: ...
@@ -34,10 +39,15 @@ class DatabaseSettings(Protocol):
 class DatabaseProtocol(Protocol):
     """What modules depend on when they need to store things.
 
-    One connection serves everyone, guarded by a lock, so calls are serialised. Keep
-    transactions short and never ``await`` inside one: use ``run`` to move a whole
-    synchronous unit of work off the event loop instead.
+    Implemented by both the built-in SQLite adapter and the optional Postgres adapter
+    (``db_url=postgresql://...``). Keep transactions short and never ``await`` inside one:
+    use ``run`` to move a whole synchronous unit of work off the event loop instead.
     """
+
+    @property
+    def dialect(self) -> str:
+        """``"sqlite"`` or ``"postgres"``."""
+        ...
 
     @property
     def path(self) -> str: ...
@@ -45,12 +55,16 @@ class DatabaseProtocol(Protocol):
     @property
     def is_open(self) -> bool: ...
 
-    def transaction(self) -> AbstractContextManager[sqlite3.Connection]:
+    def sql(self, query: str) -> str:
+        """Adapt parameter placeholders in ``query`` for this backend's dialect."""
+        ...
+
+    def transaction(self) -> AbstractContextManager[Any]:
         """Atomic: commits on success, rolls back on an exception. Nested use becomes a
         savepoint, so a helper may open its own."""
         ...
 
-    def read(self) -> AbstractContextManager[sqlite3.Connection]:
+    def read(self) -> AbstractContextManager[Any]:
         """The connection for queries that need no transaction of their own."""
         ...
 

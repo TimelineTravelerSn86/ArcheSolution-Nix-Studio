@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from arche.core import DeferredLogger, Health, LogTarget
+from arche.ext.database.dialect import adapt_placeholders
 from arche.ext.database.errors import (
     DatabaseBusyError,
     DatabaseNotStartedError,
@@ -115,6 +116,13 @@ class DatabaseService:
         self._log.info("database closed", path=self._opened_path)
 
     # -- DatabaseProtocol -----------------------------------------------------------
+    @property
+    def dialect(self) -> str:
+        return "sqlite"
+
+    def sql(self, query: str) -> str:
+        return adapt_placeholders(query, "sqlite")
+
     @property
     def path(self) -> str:
         return self._opened_path or self._config.path

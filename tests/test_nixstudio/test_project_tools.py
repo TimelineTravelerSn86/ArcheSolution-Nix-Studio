@@ -110,10 +110,15 @@ def test_download_the_source_and_the_result(monkeypatch, tmp_path):
         assert "demo/flake.nix" in names and "demo/result" not in names
 
         none = api.get("/api/projects/demo/download", params={"what": "result"})
-        assert none.status_code == 404
+        assert none.status_code == 200 and none.content == b"a build link"
         out = tmp_path / ("0" * 32 + "-image.tar.gz")
         out.write_bytes(b"\x1f\x8b\x00\xff" * 1000)
-        (tmp_path / "result").symlink_to(out)
+        (tmp_path / "projects/demo/result").unlink()
+        assert api.get("/api/projects/demo/download", params={"what": "result"}).status_code == 404
+        (tmp_path / "projects/demo/result").symlink_to(out)
+        # Another project's result must not leak when downloading demo's result.
+        api.post("/api/projects", json={"name": "other", "template": "shell"})
+        assert api.get("/api/projects/other/download", params={"what": "result"}).status_code == 404
         got = api.get("/api/projects/demo/download", params={"what": "result"})
         assert got.content == out.read_bytes()
         assert got.headers["content-disposition"] == 'attachment; filename="image.tar.gz"'
@@ -123,6 +128,6 @@ def test_a_download_over_the_limit_fails_instead_of_arriving_short(monkeypatch, 
     monkeypatch.setenv("ARCHE_PROJECT_DOWNLOAD_MB", "1")
     with client(monkeypatch, tmp_path) as api:
         api.post("/api/projects", json={"name": "demo", "template": "shell"})
-        (tmp_path / "result").write_bytes(bytes(3 * 2**20))
+        (tmp_path / "projects/demo/result").write_bytes(bytes(3 * 2**20))
         big = api.get("/api/projects/demo/download", params={"what": "result"})
         assert big.status_code == 409 and "3 MiB" in big.json()["detail"]

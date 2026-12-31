@@ -1,13 +1,13 @@
 """The reserved settings of the database extension (``DatabaseConfig(None)`` = defaults).
 
 Everything here is read when the database opens; changing a value afterwards needs a restart
-(an open connection cannot change its file).
+(an open connection cannot change its backend or file).
 """
 
 from __future__ import annotations
 
 from arche.core import SettingRef, SettingsView
-from arche.core.casts import non_negative_float, to_bool
+from arche.core.casts import non_negative_float, one_of, to_bool
 
 
 def _path(value: object) -> str:
@@ -18,6 +18,18 @@ def _path(value: object) -> str:
 
 
 class DatabaseConfig(SettingsView):
+    backend = SettingRef(
+        "db_backend",
+        "auto",
+        one_of("auto", "sqlite", "postgres"),
+        '"auto" picks postgres when db_url is set to a postgres:// URL, otherwise sqlite.',
+    )
+    url = SettingRef(
+        "db_url",
+        "",
+        str,
+        "Database URL for Postgres (e.g. postgresql://user:pass@host:5432/nixstudio).",
+    )
     path = SettingRef(
         "db_path",
         "state/arche.sqlite3",

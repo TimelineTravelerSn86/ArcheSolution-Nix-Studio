@@ -71,7 +71,15 @@ def test_it_joins_the_standard_stack_and_reserves_its_settings():
     plan = engine.wire()
     assert plan.order == ("arche.settings", "arche.logging", "arche.pool", "arche.ext.database")
     keys = {s.key for s in settings_api.settings.specs() if s.key.startswith("db_")}
-    assert keys == {"db_path", "db_busy_timeout", "db_wal", "db_foreign_keys", "db_auto_migrate"}
+    assert keys == {
+        "db_backend",
+        "db_url",
+        "db_path",
+        "db_busy_timeout",
+        "db_wal",
+        "db_foreign_keys",
+        "db_auto_migrate",
+    }
     assert isinstance(engine.get(DatabaseSettings), DatabaseSettings)
 
 

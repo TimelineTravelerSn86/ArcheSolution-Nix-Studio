@@ -1,36 +1,36 @@
-"""nixstudio.project: flake projects in a person's sandbox."""
+"""nixstudio.project: flake projects in a user's Nix sandbox."""
 
-from nixstudio.project._meta import NAME, VERSION
 from nixstudio.project.api import ProjectApi
 from nixstudio.project.errors import (
     InvalidProjectError,
     ProjectError,
     ProjectExistsError,
     ProjectInspectError,
+    ProjectJobLimitError,
     ProjectNotFoundError,
 )
 from nixstudio.project.models import (
     Action,
     Details,
     Input,
+    JobStatus,
     Match,
     Output,
     Problem,
+    ProjectJob,
     Started,
     Template,
 )
 from nixstudio.project.properties import ProjectConfig
-from nixstudio.project.protocols import ProjectProtocol
+from nixstudio.project.protocols import ProjectProtocol, ProjectSettings
 from nixstudio.project.service import ProjectService
 
-__version__ = VERSION
-
 __all__ = [
-    "NAME",
     "Action",
     "Details",
     "Input",
     "InvalidProjectError",
+    "JobStatus",
     "Match",
     "Output",
     "Problem",
@@ -39,9 +39,12 @@ __all__ = [
     "ProjectError",
     "ProjectExistsError",
     "ProjectInspectError",
+    "ProjectJob",
+    "ProjectJobLimitError",
     "ProjectNotFoundError",
     "ProjectProtocol",
     "ProjectService",
+    "ProjectSettings",
     "Started",
     "Template",
 ]

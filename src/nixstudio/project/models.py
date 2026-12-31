@@ -20,6 +20,37 @@ class Action(StrEnum):
     EVALUATE = "evaluate"
 
 
+class JobStatus(StrEnum):
+    """Lifecycle states of a tracked project command or build."""
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectJob:
+    """Structured record of one project build, check, clone, or command."""
+
+    id: str
+    owner: str
+    sandbox: str
+    project: str
+    action: str
+    output: str
+    session: str
+    command: str
+    status: JobStatus
+    started_at: float
+    finished_at: float | None = None
+    exit_code: int | None = None
+    log_tail: str = ""
+    store_path: str = ""
+    error: str = ""
+
+
 @dataclass(frozen=True, slots=True)
 class Template:
     id: str
@@ -60,6 +91,7 @@ class Started:
 
     session: str
     command: str
+    job_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

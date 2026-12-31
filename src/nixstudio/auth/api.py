@@ -15,6 +15,7 @@ from nixstudio.auth._meta import NAME, VERSION
 from nixstudio.auth.adapters.httpx_client import HttpxOAuthHttp
 from nixstudio.auth.erasers import (
     NotebooksEraser,
+    ProjectEraser,
     ShareEraser,
     TerminalEraser,
     WorkspaceEraser,
@@ -33,6 +34,7 @@ from nixstudio.auth.providers import builtin_providers
 from nixstudio.auth.service import AuthService
 from nixstudio.auth.store import SqliteAccountStore
 from nixstudio.notebooks import NotebooksProtocol
+from nixstudio.project import ProjectProtocol
 from nixstudio.share import ShareProtocol
 from nixstudio.terminal import TerminalProtocol
 from nixstudio.workspace import WorkspaceProtocol
@@ -60,6 +62,7 @@ class AuthApi(Connector):
             NotebooksProtocol,
             TerminalProtocol,
             WorkspaceProtocol,
+            ProjectProtocol,
             ShareProtocol,
             TelemetryProtocol,
         ),
@@ -67,6 +70,7 @@ class AuthApi(Connector):
             NotebooksProtocol,
             TerminalProtocol,
             WorkspaceProtocol,
+            ProjectProtocol,
             ShareProtocol,
         ),  # used when an account is erased
     )
@@ -96,6 +100,7 @@ class AuthApi(Connector):
         self._workspace: WorkspaceProtocol | None = None
         self._telemetry: TelemetryProtocol | None = None
         self._share: ShareProtocol | None = None
+        self._projects: ProjectProtocol | None = None
         self._service: AuthService | None = None
 
     @property
@@ -119,6 +124,8 @@ class AuthApi(Connector):
                 service.add_eraser(WorkspaceEraser(self._workspace))
             if self._share is not None:
                 service.add_eraser(ShareEraser(self._share))
+            if self._projects is not None:
+                service.add_eraser(ProjectEraser(self._projects))
             if self._telemetry is not None:
                 service.use_telemetry(self._telemetry)
             self._service = service
@@ -160,6 +167,11 @@ class AuthApi(Connector):
             self._share = cast(ShareProtocol, share)
             if self._service is not None:
                 self._service.add_eraser(ShareEraser(self._share))
+        projects = dependencies.get(ProjectProtocol)
+        if projects is not None and self._projects is None:
+            self._projects = cast(ProjectProtocol, projects)
+            if self._service is not None:
+                self._service.add_eraser(ProjectEraser(self._projects))
         terminal = dependencies.get(TerminalProtocol)
         if terminal is not None:
             self._terminal = cast(TerminalProtocol, terminal)

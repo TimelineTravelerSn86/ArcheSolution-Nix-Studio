@@ -7,11 +7,20 @@ from typing import cast
 
 from arche.core import Connector, Health, ModuleSpec, SettingsSwitch
 from arche.ext.database._meta import NAME, VERSION
+from arche.ext.database.adapters.postgres import PostgresDatabaseService
 from arche.ext.database.properties import DatabaseConfig
 from arche.ext.database.protocols import DatabaseProtocol, DatabaseSettings
 from arche.ext.database.service import DatabaseService
 from arche.logging.protocols import LoggerProtocol
 from arche.pool.protocols import PoolProtocol
+
+
+def _use_postgres(config: DatabaseConfig) -> bool:
+    if config.backend == "postgres":
+        return True
+    if config.backend == "sqlite":
+        return False
+    return config.url.strip().startswith(("postgres://", "postgresql://"))
 
 
 class DatabaseApi(Connector):
@@ -42,13 +51,18 @@ class DatabaseApi(Connector):
         self._switch = SettingsSwitch(settings)
         self._logger: LoggerProtocol | None = None
         self._pool: PoolProtocol | None = None
-        self._service: DatabaseService | None = None
+        self._service: DatabaseService | PostgresDatabaseService | None = None
 
     @property
-    def service(self) -> DatabaseService:
+    def service(self) -> DatabaseService | PostgresDatabaseService:
         """Built on first use; building it opens nothing."""
         if self._service is None:
-            service = DatabaseService(DatabaseConfig(self._switch), pool=self._pool)
+            config = DatabaseConfig(self._switch)
+            service: DatabaseService | PostgresDatabaseService = (
+                PostgresDatabaseService(config, pool=self._pool)
+                if _use_postgres(config)
+                else DatabaseService(config, pool=self._pool)
+            )
             if self._logger is not None:
                 service.attach_logger(self._logger.child(self._log_name()))
             self._service = service

@@ -8,8 +8,10 @@ from typing import cast
 
 from arche.core import Connector, Health, ModuleSpec, SettingsSwitch
 from arche.ext.database import DatabaseProtocol
+from arche.ext.redis.protocols import RedisProtocol
 from arche.limits._meta import NAME, VERSION
 from arche.limits.adapters.database import MIGRATIONS, MODULE, DatabaseBuckets
+from arche.limits.adapters.redis import RedisBuckets
 from arche.limits.models import Rule
 from arche.limits.properties import LimitsConfig
 from arche.limits.protocols import LimitsProtocol, LimitsSettings
@@ -23,7 +25,13 @@ class LimitsApi(Connector):
         name=NAME,
         version=VERSION,
         provides=(LimitsProtocol,),
-        optional=(LimitsSettings, LoggerProtocol, TelemetryProtocol, DatabaseProtocol),
+        optional=(
+            LimitsSettings,
+            LoggerProtocol,
+            TelemetryProtocol,
+            DatabaseProtocol,
+            RedisProtocol,
+        ),
     )
     sections = ((LimitsConfig, LimitsSettings),)
 
@@ -41,6 +49,7 @@ class LimitsApi(Connector):
         self._logger: LoggerProtocol | None = None
         self._telemetry: TelemetryProtocol | None = None
         self._database: DatabaseProtocol | None = None
+        self._redis: RedisProtocol | None = None
         self._service: LimitsService | None = None
 
     @property
@@ -56,6 +65,8 @@ class LimitsApi(Connector):
                 service.use_telemetry(self._telemetry)
             if self._database is not None:
                 service.use_shared_store(self._buckets(service))
+            if self._redis is not None:
+                service.use_redis_store(RedisBuckets(self._redis))
             self._service = service
         return self._service
 
@@ -84,6 +95,11 @@ class LimitsApi(Connector):
             self._database.register_migrations(MODULE, MIGRATIONS)  # a small table, always there
             if self._service is not None:
                 self._service.use_shared_store(self._buckets(self._service))
+        redis = dependencies.get(RedisProtocol)
+        if redis is not None:
+            self._redis = cast(RedisProtocol, redis)
+            if self._service is not None:
+                self._service.use_redis_store(RedisBuckets(self._redis))
 
     def provided(self) -> Mapping[type, object]:
         return {LimitsProtocol: self.service}

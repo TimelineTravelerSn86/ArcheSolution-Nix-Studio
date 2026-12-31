@@ -262,6 +262,8 @@ def test_the_commands_and_the_status():
             "commands": 36,
             "packages": 30,
             "eval_available": True,
+            "simulated": True,
+            "note": "Simulated walkthrough (limited commands) — open a Sandbox for real Nix.",
         }
 
 

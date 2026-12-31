@@ -5,7 +5,16 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 from typing import Protocol, runtime_checkable
 
-from nixstudio.project.models import Action, Details, Match, Problem, Started, Template
+from nixstudio.project.models import (
+    Action,
+    Details,
+    JobStatus,
+    Match,
+    Problem,
+    ProjectJob,
+    Started,
+    Template,
+)
 
 
 class ProjectSettings(Protocol):
@@ -13,6 +22,8 @@ class ProjectSettings(Protocol):
     def project_nixpkgs(self) -> str: ...
     @property
     def project_download_mb(self) -> int: ...
+    @property
+    def project_max_concurrent_jobs(self) -> int: ...
 
 
 @runtime_checkable
@@ -20,6 +31,9 @@ class ProjectProtocol(Protocol):
     def templates(self) -> tuple[Template, ...]: ...
     async def names(self, owner: str, box: str) -> list[str]: ...
     async def create(self, owner: str, box: str, name: str, template: str) -> None: ...
+    async def create_and_list(
+        self, owner: str, box: str, name: str, template: str
+    ) -> list[str]: ...
     async def clone(self, owner: str, box: str, name: str, url: str) -> Started: ...
     async def inspect(self, owner: str, box: str, name: str) -> Details: ...
     async def run(
@@ -34,3 +48,15 @@ class ProjectProtocol(Protocol):
     async def download(
         self, owner: str, box: str, name: str, what: str
     ) -> tuple[str, AsyncGenerator[bytes]]: ...
+    async def jobs(
+        self,
+        owner: str,
+        box: str,
+        name: str,
+        *,
+        status: JobStatus | None = None,
+        limit: int = 50,
+    ) -> list[ProjectJob]: ...
+    async def job(self, owner: str, box: str, name: str, job_id: str) -> ProjectJob: ...
+    async def cancel_job(self, owner: str, box: str, name: str, job_id: str) -> ProjectJob: ...
+    async def erase_owner(self, owner: str) -> int: ...

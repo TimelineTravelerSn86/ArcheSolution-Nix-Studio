@@ -136,7 +136,7 @@ class SqliteAccountStore:
             conn.execute("DELETE FROM auth_sessions WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM auth_tokens WHERE user_id = ?", (user_id,))
             cursor = conn.execute("DELETE FROM auth_users WHERE id = ?", (user_id,))
-        return cursor.rowcount > 0
+        return bool(cursor.rowcount > 0)
 
     def count_users(self, kind: UserKind | None = None) -> int:
         with self._db.read() as conn:
@@ -204,7 +204,7 @@ class SqliteAccountStore:
             cursor = conn.execute(
                 "DELETE FROM auth_sessions WHERE id = ? AND user_id = ?", (session_id, user_id)
             )
-        return cursor.rowcount > 0
+        return bool(cursor.rowcount > 0)
 
     def trim_sessions(self, user_id: str, keep: int) -> int:
         with self._db.transaction() as conn:
@@ -276,7 +276,7 @@ class SqliteAccountStore:
             cursor = conn.execute(
                 "DELETE FROM auth_tokens WHERE id = ? AND user_id = ?", (token_id, user_id)
             )
-        return cursor.rowcount > 0
+        return bool(cursor.rowcount > 0)
 
     def delete_expired_tokens(self, now: float) -> int:
         with self._db.transaction() as conn:

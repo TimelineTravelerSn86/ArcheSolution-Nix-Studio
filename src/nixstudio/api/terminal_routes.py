@@ -32,7 +32,11 @@ Service = Annotated[TerminalProtocol, Provide(TerminalProtocol)]
 _NOT_FOUND: Responses = {404: {"description": "No such session (it may have expired)."}}
 
 
-@router.get("/terminal/sessions", response_model=list[SessionOut], summary="Your open terminals")
+@router.get(
+    "/terminal/sessions",
+    response_model=list[SessionOut],
+    summary="Your open simulated walkthrough terminals",
+)
 async def list_sessions(service: Service, owner: Owner) -> list[dict[str, Any]]:
     return [session.to_dict() for session in service.sessions(owner)]
 
@@ -41,7 +45,7 @@ async def list_sessions(service: Service, owner: Owner) -> list[dict[str, Any]]:
     "/terminal/sessions",
     response_model=SessionOut,
     status_code=201,
-    summary="Open a terminal",
+    summary="Open a simulated walkthrough terminal",
     responses={
         422: {"description": "The host name is not a plain name."},
         429: {"description": "You already have the most terminals allowed."},
@@ -50,7 +54,9 @@ async def list_sessions(service: Service, owner: Owner) -> list[dict[str, Any]]:
 async def open_session(
     service: Service, owner: Owner, body: OpenIn | None = None
 ) -> dict[str, Any]:
-    """A fresh simulated machine: a home directory, a profile, a system configuration and the
+    """Simulated walkthrough (limited commands) — use ``/api/workspace`` for a real Nix sandbox.
+
+    A fresh simulated machine: a home directory, a profile, a system configuration and the
     packages of the simulated store. Nothing it does touches the real computer."""
     return service.open(owner, hostname=body.hostname if body else None).to_dict()
 
@@ -119,9 +125,11 @@ async def list_commands(service: Service) -> list[dict[str, Any]]:
 
 
 @router.get(
-    "/terminal/status", response_model=TerminalStatusOut, summary="What the terminal can do here"
+    "/terminal/status",
+    response_model=TerminalStatusOut,
+    summary="What the simulated walkthrough terminal can do here",
 )
 async def terminal_status(service: Service) -> dict[str, Any]:
     """Sessions open, the limit, how many commands and simulated packages there are, and
-    whether `nix eval` can reach the runner."""
+    whether `nix eval` can reach the runner. For real Nix, use `/api/workspace`."""
     return service.status().to_dict()

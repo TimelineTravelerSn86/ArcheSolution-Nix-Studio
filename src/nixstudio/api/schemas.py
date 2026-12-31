@@ -30,7 +30,9 @@ class RunIn(BaseModel):
 
 
 class ExecutionOut(BaseModel):
-    runner: str = Field(description="Which adapter ran it: 'subprocess' or 'simulated'.")
+    runner: str = Field(
+        description="Which adapter ran it: 'subprocess', 'workspace' or 'simulated'."
+    )
     command: str = Field(description="The command line, with the code left out.")
     stdout: str
     stderr: str
@@ -465,6 +467,14 @@ class TerminalStatusOut(BaseModel):
     commands: int
     packages: int
     eval_available: bool
+    simulated: bool = Field(
+        default=True,
+        description="True: this terminal is a guided simulation. Use /api/workspace for real Nix.",
+    )
+    note: str = Field(
+        default="Simulated walkthrough (limited commands) — open a Sandbox for real Nix.",
+        description="User-facing clarification of simulated vs real sandbox mode.",
+    )
 
 
 # -- sign-in ------------------------------------------------------------------------------

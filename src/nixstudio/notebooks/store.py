@@ -83,11 +83,20 @@ class SqliteNotebookStore:
         """``fts5`` (ranked, indexed), ``scan`` (SQLite without FTS5) or ``unprepared``."""
         return "unprepared" if self._fts is None else "fts5" if self._fts else "scan"
 
+    def _bytes(self, column: str) -> str:
+        """SQL for a text column's size in bytes."""
+        if getattr(self._db, "dialect", "sqlite") == "sqlite":
+            return f"LENGTH(CAST({column} AS BLOB))"
+        return f"OCTET_LENGTH({column})"
+
     def prepare(self) -> bool:
         """Create the search index if needed, and fill it when it does not match the notebooks
         (first use, or the data was written by something that did not maintain it). Returns
         whether indexed search is available: a SQLite built without FTS5 falls back to a scan
         instead of failing."""
+        if getattr(self._db, "dialect", "sqlite") != "sqlite":
+            self._fts = False  # FTS5 is SQLite's own: search by scanning instead
+            return False
         if self._fts is not None:
             return self._fts
         try:
@@ -255,7 +264,7 @@ class SqliteNotebookStore:
             )
             args.append(tag)
         for word in (query or "").split():
-            where.append("n.title LIKE ? ESCAPE '\\'")
+            where.append("LOWER(n.title) LIKE LOWER(?) ESCAPE '\\'")
             args.append(like_pattern(word))
         clause = " AND ".join(where)
         sort = ORDERS.get(order)
@@ -308,7 +317,7 @@ class SqliteNotebookStore:
             cursor = conn.execute(
                 "DELETE FROM notebooks WHERE id = ? AND owner = ?", (notebook_id, owner)
             )
-        return cursor.rowcount > 0
+        return bool(cursor.rowcount > 0)
 
     def delete_all(self, owner: str) -> int:
         indexed = self.prepare()
@@ -416,7 +425,7 @@ class SqliteNotebookStore:
             )
             if indexed and cursor.rowcount > 0:
                 self._put(conn, notebook_id, cell.id, cell.source, str(cell.kind))
-        return cursor.rowcount > 0
+        return bool(cursor.rowcount > 0)
 
     def delete_cell(self, notebook_id: str, cell_id: str) -> bool:
         indexed = self.prepare()
@@ -426,7 +435,7 @@ class SqliteNotebookStore:
             )
             if indexed:
                 self._drop(conn, notebook_id, cell_id)
-        return cursor.rowcount > 0
+        return bool(cursor.rowcount > 0)
 
     def set_order(self, notebook_id: str, cell_ids: Sequence[str]) -> None:
         with self._db.transaction() as conn:
@@ -439,7 +448,7 @@ class SqliteNotebookStore:
         with self._db.read() as conn:
             return int(
                 conn.execute(
-                    "SELECT COALESCE(SUM(LENGTH(CAST(source AS BLOB))), 0) FROM cells "
+                    f"SELECT COALESCE(SUM({self._bytes('source')}), 0) FROM cells "
                     "WHERE notebook_id = ?",
                     (notebook_id,),
                 ).fetchone()[0]
@@ -607,7 +616,7 @@ class SqliteNotebookStore:
                 return tuple(SearchHit(r["id"], r["title"], "tag") for r in rows)
 
             if kind is None:
-                like = " AND ".join("n.title LIKE ? ESCAPE '\\'" for _ in words)
+                like = " AND ".join("LOWER(n.title) LIKE LOWER(?) ESCAPE '\\'" for _ in words)
                 rows = conn.execute(
                     "SELECT n.id, n.title FROM notebooks n "
                     f"WHERE n.owner = ? AND {like}{tag_clause} "
@@ -618,7 +627,7 @@ class SqliteNotebookStore:
 
             room = limit - len(hits)
             if room > 0:
-                like = " AND ".join("c.source LIKE ? ESCAPE '\\'" for _ in words)
+                like = " AND ".join("LOWER(c.source) LIKE LOWER(?) ESCAPE '\\'" for _ in words)
                 kind_clause = " AND c.kind = ?" if kind else ""
                 rows = conn.execute(
                     "SELECT n.id AS nid, n.title, c.id, c.position, c.kind, c.source "

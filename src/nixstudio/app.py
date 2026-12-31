@@ -5,6 +5,7 @@ Run it with ``uvicorn nixstudio.app:create_app --factory``.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from fastapi import FastAPI
@@ -12,6 +13,7 @@ from fastapi import FastAPI
 from arche.engine import Engine
 from arche.engine.presets import standard
 from arche.ext.database import DatabaseApi
+from arche.ext.redis import RedisApi
 from arche.hosts.fastapi import create_app as create_host_app
 from arche.limits import LimitsApi
 from arche.settings import SettingsApi
@@ -67,6 +69,7 @@ def build_engine(
     auth: AuthApi | None = None,
     limits: LimitsApi | None = None,
     telemetry: TelemetryApi | None = None,
+    redis: RedisApi | None = None,
     **engine_options: Any,
 ) -> Engine:
     """Settings, logging, the pool, and Nix Studio's own extensions, in a working order.
@@ -77,6 +80,8 @@ def build_engine(
     """
     engine = standard(settings=settings, **engine_options)
     engine.use(database or DatabaseApi())
+    if redis is not None:
+        engine.use(redis)
     engine.use(limits or LimitsApi(rules=RULES))  # who may ask how often
     engine.use(telemetry or TelemetryApi())  # what it is doing: metrics and traces
     # the catalog teaches the simulated runner its examples, so they answer with no Nix installed
@@ -97,8 +102,11 @@ def build_engine(
 
 def create_app(engine: Engine | None = None) -> FastAPI:
     """The FastAPI app. Its lifespan starts and stops the engine; routes get services from it."""
+    if engine is None:
+        redis = RedisApi() if os.environ.get("ARCHE_REDIS_URL", "").strip() else None
+        engine = build_engine(redis=redis)
     app = create_host_app(
-        engine or build_engine(),
+        engine,
         title="Nix Studio",
         version=VERSION,
         description="An interactive workbench for learning Nix, NixOS and flakes.",

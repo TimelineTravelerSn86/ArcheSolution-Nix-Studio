@@ -12,9 +12,9 @@ RUN pip install --no-cache-dir uv
 WORKDIR /app
 # the dependencies first, so this layer is rebuilt only when pyproject.toml or uv.lock change
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project --no-editable
+RUN uv sync --locked --no-dev --no-install-project --no-editable --extra postgres --extra redis
 COPY src ./src
-RUN uv sync --locked --no-dev --no-editable
+RUN uv sync --locked --no-dev --no-editable --extra postgres --extra redis
 
 # ---- run: only the environment, the settings file and a user that owns nothing else ----------
 FROM python:3.14-slim

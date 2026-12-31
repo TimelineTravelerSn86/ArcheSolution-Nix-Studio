@@ -8,7 +8,7 @@ class ProjectError(Exception):
 
 
 class ProjectNotFoundError(ProjectError):
-    """No such project, or no such sandbox."""
+    """No such project, job, or sandbox."""
 
 
 class ProjectExistsError(ProjectError):
@@ -21,3 +21,7 @@ class InvalidProjectError(ProjectError):
 
 class ProjectInspectError(ProjectError):
     """Nix could not read the flake; the message is what Nix said."""
+
+
+class ProjectJobLimitError(ProjectError):
+    """Too many concurrent jobs are running for this user."""

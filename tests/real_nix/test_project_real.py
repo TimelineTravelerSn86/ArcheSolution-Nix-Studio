@@ -77,7 +77,7 @@ def test_inspect_and_build(monkeypatch, tmp_path):
             assert found.json()["description"] == "demo"
             assert [o["name"] for o in found.json()["outputs"]] == ["default"]
             assert api.post("/api/projects/demo/run", json={"action": "build"}).status_code == 202
-            result = tmp_path / "result"
+            result = tmp_path / "projects/demo/result"
             for _ in range(100):
                 if result.exists():
                     break

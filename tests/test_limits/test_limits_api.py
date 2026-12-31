@@ -56,8 +56,10 @@ def test_the_nix_studio_rules_are_defined_and_sound():
     assert {rule.name for rule in RULES} == {
         "run",
         "terminal",
+        "workspace",
         "run.demo",
         "terminal.demo",
+        "workspace.demo",
         "demo",
         "demo.any",
     }

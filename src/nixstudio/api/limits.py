@@ -23,9 +23,11 @@ from nixstudio.auth import UserKind
 RULES = (
     Rule("run", capacity=30, per_second=0.5),  # a cell is evaluated by Nix
     Rule("terminal", capacity=60, per_second=2.0),  # one command line in the shell
+    Rule("workspace", capacity=40, per_second=1.0),  # sandbox, session, ticket, and file ops
     # the same, for a demo account: anyone can make one, so each gets less
     Rule("run.demo", capacity=10, per_second=0.1),
     Rule("terminal.demo", capacity=30, per_second=1.0),
+    Rule("workspace.demo", capacity=15, per_second=0.5),
     # starting a demo account: per client address, then for all addresses together
     Rule("demo", capacity=3, per_second=1 / 600),
     Rule("demo.any", capacity=30, per_second=0.05),

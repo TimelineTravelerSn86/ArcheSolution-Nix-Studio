@@ -66,7 +66,8 @@ class DatabaseBuckets:
         now = self.clock()
         with self._db.transaction() as conn:
             row = conn.execute(
-                "SELECT tokens, stamp FROM limits_buckets WHERE rule = ? AND key = ?", (rule, key)
+                self._db.sql("SELECT tokens, stamp FROM limits_buckets WHERE rule = ? AND key = ?"),
+                (rule, key),
             ).fetchone()
             if row is None:
                 tokens, stamp = capacity, now
@@ -78,9 +79,11 @@ class DatabaseBuckets:
             if admitted:
                 tokens = max(0.0, tokens - cost)
             conn.execute(
-                "INSERT INTO limits_buckets (rule, key, tokens, stamp, full_at) "
-                "VALUES (?, ?, ?, ?, ?) ON CONFLICT (rule, key) DO UPDATE SET "
-                "tokens = excluded.tokens, stamp = excluded.stamp, full_at = excluded.full_at",
+                self._db.sql(
+                    "INSERT INTO limits_buckets (rule, key, tokens, stamp, full_at) "
+                    "VALUES (?, ?, ?, ?, ?) ON CONFLICT (rule, key) DO UPDATE SET "
+                    "tokens = excluded.tokens, stamp = excluded.stamp, full_at = excluded.full_at"
+                ),
                 (rule, key, tokens, stamp, stamp + (capacity - tokens) / per_second),
             )
             if now - self._last_prune >= _PRUNE_EVERY:
@@ -92,12 +95,14 @@ class DatabaseBuckets:
         """Forget allowances that are whole again (they are the same as a new one), and, if the
         table is still over its limit, the longest idle."""
         execute = conn.execute  # type: ignore[attr-defined]
-        execute("DELETE FROM limits_buckets WHERE full_at <= ?", (now,))
+        execute(self._db.sql("DELETE FROM limits_buckets WHERE full_at <= ?"), (now,))
         excess = execute("SELECT COUNT(*) FROM limits_buckets").fetchone()[0] - self._max_keys()
         if excess > 0:
             execute(
-                "DELETE FROM limits_buckets WHERE (rule, key) IN "
-                "(SELECT rule, key FROM limits_buckets ORDER BY stamp LIMIT ?)",
+                self._db.sql(
+                    "DELETE FROM limits_buckets WHERE (rule, key) IN "
+                    "(SELECT rule, key FROM limits_buckets ORDER BY stamp LIMIT ?)"
+                ),
                 (excess,),
             )
 

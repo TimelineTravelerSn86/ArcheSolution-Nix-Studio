@@ -44,9 +44,10 @@ class ShareService:
         def save() -> None:
             with database.transaction() as conn:
                 conn.execute(
-                    "DELETE FROM share_links WHERE owner = ? AND notebook_id = ?", row[1:3]
+                    database.sql("DELETE FROM share_links WHERE owner = ? AND notebook_id = ?"),
+                    row[1:3],
                 )
-                conn.execute("INSERT INTO share_links VALUES (?, ?, ?, ?)", row)
+                conn.execute(database.sql("INSERT INTO share_links VALUES (?, ?, ?, ?)"), row)
 
         await database.run(save)
         return token
@@ -64,7 +65,12 @@ class ShareService:
 
         def delete() -> int:
             with database.transaction() as conn:
-                return conn.execute(f"DELETE FROM share_links WHERE {where}", values).rowcount  # noqa: S608
+                return int(
+                    conn.execute(
+                        database.sql(f"DELETE FROM share_links WHERE {where}"),  # noqa: S608
+                        values,
+                    ).rowcount
+                )
 
         return int(await database.run(delete))
 
@@ -73,7 +79,9 @@ class ShareService:
 
         def find() -> Any:
             with database.read() as conn:
-                sql = "SELECT owner, notebook_id FROM share_links WHERE token_hash = ?"
+                sql = database.sql(
+                    "SELECT owner, notebook_id FROM share_links WHERE token_hash = ?"
+                )
                 return conn.execute(sql, (_hash(token),)).fetchone()
 
         row = await database.run(find)

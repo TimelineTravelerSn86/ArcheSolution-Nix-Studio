@@ -20,10 +20,9 @@ class LimitsConfig(SettingsView):
     store = SettingRef(
         "limits_store",
         "memory",
-        one_of("memory", "database"),
-        '"memory" keeps allowances in this process, which is right for one process. "database" '
-        "keeps them in the shared database, so that several server processes on one machine "
-        "draw on the same allowances (each decision is a small write).",
+        one_of("memory", "database", "redis"),
+        '"memory" keeps allowances in this process. "database" shares them through SQLite or '
+        'Postgres. "redis" shares them atomically through Redis.',
     )
     max_keys = SettingRef(
         "limits_max_keys",

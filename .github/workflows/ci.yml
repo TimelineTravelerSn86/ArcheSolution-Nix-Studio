@@ -59,3 +59,21 @@ jobs:
           nix profile install "$nixpkgs"
       - name: Live tests against real Nix
         run: devenv shell -- uv run pytest tests/real_nix -m real_nix -v
+
+  # End-to-end verification against the real purpose-built Docker sandbox image (tmux, git,
+  # python3, jq, statix, deadnix, nixws-agent). Prevents runtime/gVisor regressions.
+  docker-sandbox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - uses: cachix/cachix-action@v16
+        with:
+          name: devenv
+      - name: Build sandbox image
+        run: docker build -t nixstudio-sandbox:ci -f deploy/sandbox/Dockerfile deploy/sandbox
+      - name: Run real Docker sandbox smoke suite
+        env:
+          NIXWS_TEST_IMAGE: nixstudio-sandbox:ci
+          NIXWS_TEST_RUNTIME: runc
+        run: nix develop --no-write-lock-file --impure -c uv run pytest tests/integration/test_docker_sandbox.py -m docker -v

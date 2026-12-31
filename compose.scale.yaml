@@ -16,6 +16,10 @@ x-nixstudio: &nixstudio
     ARCHE_AUTH_GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
     ARCHE_AUTH_GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
     ARCHE_TELEMETRY_METRICS_TOKEN: ${METRICS_TOKEN:-}
+    ARCHE_LOG_FORMAT: ${ARCHE_LOG_FORMAT:-json}
+    ARCHE_LOG_LEVEL: ${ARCHE_LOG_LEVEL:-info}
+    ARCHE_LOG_TO_FILE: ${ARCHE_LOG_TO_FILE:-false}
+    ARCHE_LOG_DIR: ${ARCHE_LOG_DIR:-/data/logs}
   restart: unless-stopped
   read_only: true
   tmpfs:

@@ -51,6 +51,22 @@ address of the OAuth app at each provider.
   use `uvicorn --workers` for a server whose users use the terminal: the kernel, not a proxy,
   would decide which worker gets each connection. All processes must be on one machine and
   share a local volume: SQLite is not for network file systems.
+* **Real sandboxes & isolated worker (`compose.worker.yaml`).** In the default single-container
+  `compose.yaml`, the API image intentionally contains neither `nix` nor `docker` (so it runs
+  notebooks in simulated fallback mode without holding `docker.sock`). For real Nix sandboxes in
+  production, build `deploy/sandbox/Dockerfile` (`nixstudio-sandbox:latest` with `HOME=/root`,
+  `tmux`, `git`, `python3`, `jq`, `statix`, `deadnix`, and `nixws-agent` baked in), apply
+  `deploy/workspace-firewall.sh` on rootful Docker hosts (blocking RFC1918, loopback, and cloud
+  metadata `169.254.169.254/32`), and run `compose.worker.yaml`: the public `api` container talks
+  to the internal `worker` container over authenticated HTTP (`WORKER_TOKEN`) and never mounts
+  `/var/run/docker.sock`.
+* **Postgres & Redis.** `arche.ext.database` supports Postgres via the optional `Arche[postgres]`
+  extra (`ARCHE_DB_URL=postgresql://...` or `ARCHE_DB_BACKEND=postgres`) alongside the default
+  SQLite backend. Setting `ARCHE_REDIS_URL` enables Redis-backed workspace coordination (single-use
+  `GETDEL` WebSocket tickets, active counts, socket caps, cancellation flags) and
+  `ARCHE_LIMITS_STORE=redis`.
+* **Logging.** Container deployments default to structured JSON on stdout (`ARCHE_LOG_FORMAT=json`).
+  Set `ARCHE_LOG_TO_FILE=true` and `ARCHE_LOG_DIR=/data/logs` to also write rotating log files.
 * **Cells are simulated unless Nix is installed.** `runner_mode = auto` uses the real
   `nix-instantiate` when it is on the `PATH` and the built-in simulation otherwise. The image
   does not contain Nix, so it runs simulated. To evaluate for real, build on an image that has

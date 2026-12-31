@@ -5,22 +5,44 @@ This repository contains two deliberately related projects:
 - **Arche** is the reusable Python backend kernel: independent modules depend on contracts and
   are composed in one place. Its principles are executable checks, not just conventions
   (`docs/arche/principles.md`).
-- **Nix Studio** is the application built on Arche and its end-to-end example: a learning
-  workbench with Nix and shell notebooks, dependency-closure analysis, derivation diffs, a
-  curated catalog, per-user Nix workspaces, a simulated NixOS terminal, and sign-in.
+- **Nix Studio** is the application built on Arche: a real Nix learning and development workbench
+  powered by **per-user Nix sandboxes** (`workspace`), **flake projects with structured job
+  tracking and per-project build outputs** (`project`), **live Nix & Bash notebooks** (`notebooks`,
+  `scope`), **dependency-closure analysis** (`closure`), **derivation diffs** (`diff`), **share
+  links** (`share`), and **sign-in** (`auth`). An optional **simulated walkthrough terminal**
+  (`terminal` + `catalog`) is also included strictly for offline / guided lessons with limited
+  commands — open a Sandbox for real Nix.
 
-Arche is the library; Nix Studio is a separate application layer that exercises the kernel in a
-substantial real-world composition. They share a repository so changes to the kernel can be
-validated against a complete application, but Nix Studio's product features are not required to
-use Arche. Arche takes its name from ἀρχή, the *first principle*: the design asks which few
-principles a whole system can be derived from, and then **checks that the code obeys them**.
+Arche is the library; Nix Studio is the application layer that exercises the kernel in a
+substantial real-world composition. Arche takes its name from ἀρχή, the *first principle*: the
+design asks which few principles a whole system can be derived from, and then **checks that the
+code obeys them**.
 
 ## Quick start
 
 ```sh
-direnv allow                 # reproducible Nix dev shell (Python 3.14, uv, hooks)
+direnv allow                 # reproducible Nix dev shell (Python 3.14, uv -> .devenv/state/venv)
 devenv up                    # API on http://127.0.0.1:8000  (docs at /docs, health at /health)
 check                        # lint, types, principle audit, unit tests (what CI runs)
+```
+
+## Real sandbox image & split worker deployment
+
+```sh
+# 1. Build the purpose-built sandbox image (tmux, git, python3, jq, statix, deadnix, nixws-agent)
+docker build -t nixstudio-sandbox:latest -f deploy/sandbox/Dockerfile deploy/sandbox
+
+# 2. Apply egress firewall rules blocking RFC1918, loopback, and cloud metadata (169.254.169.254)
+sudo deploy/workspace-firewall.sh
+
+# 3. Run the isolated API + Worker + Redis (+ optional Postgres) topology
+WORKER_TOKEN=$(openssl rand -hex 32) docker compose -f compose.worker.yaml up --build
+```
+
+For single-container local evaluation (simulated walkthrough + notebooks without Docker):
+
+```sh
+docker compose up --build                   # one container, data in a volume (docs/deploy.md)
 ```
 
 ## The seven principles, as commands
@@ -49,19 +71,14 @@ python -m arche impact nixstudio.app:build_engine arche.ext.database   # what su
 ## Layout
 
 ```
-src/arche/       the platform: core (kernel), engine (composition root), logging, settings,
-                 pool, ext (database, redis), hosts (ASGI, FastAPI), audit, cli, scaffold
-src/nixstudio/   the application: runner, scope, notebooks, project, share, nix, closure, diff, catalog, terminal, workspace, auth, api
+src/arche/       the platform: core, engine, logging, settings, pool, limits, telemetry,
+                 ext (database [SQLite + Postgres], redis), hosts (ASGI, FastAPI), audit, cli, scaffold
+src/nixstudio/   the application: workspace (modular + worker/redis adapters), project (jobs + per-project results),
+                 worker (isolated Docker RPC daemon), runner, scope, notebooks, share, nix, closure, diff,
+                 catalog, terminal (simulated walkthrough), auth, api
+deploy/          sandbox/ (Dockerfile + nixws-agent), worker/Dockerfile, Caddyfile, workspace-firewall.sh
 docs/            nix-studio/step-1 ... step-16, arche/ (principles), deploy.md
-examples/        an optional extension (Redis) plugged into the same Engine
-tests/           one directory per package
-```
-
-## Run it
-
-```sh
-devenv up                                   # development: http://127.0.0.1:8000/docs
-docker compose up --build                   # one container, data in a volume (docs/deploy.md)
+tests/           unit, integration (Redis, stream disconnect), docker (real container/gVisor), real_nix
 ```
 
 Programs sign in with an API token (`POST /api/auth/tokens` after signing in at a browser) and

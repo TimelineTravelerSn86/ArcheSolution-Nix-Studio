@@ -10,6 +10,7 @@ Run in CI (job ``docker-sandbox``) or locally after building the sandbox image:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import secrets
 import shutil
@@ -28,19 +29,24 @@ from nixstudio.workspace.properties import WorkspaceConfig
 from nixstudio.workspace.service import CellRunner
 
 
-def _daemon() -> bool:
-    """The command can be installed while the daemon is down or not ours to use."""
+def _ready() -> bool:
+    """A daemon that answers, and the sandbox image: naming one in NIXWS_TEST_IMAGE demands it."""
     if shutil.which("docker") is None:
         return False
+    checks = [["docker", "info"]]
+    if "NIXWS_TEST_IMAGE" not in os.environ:
+        checks.append(["docker", "image", "inspect", "nixstudio-sandbox:latest"])
     try:
-        return subprocess.run(["docker", "info"], capture_output=True, timeout=10).returncode == 0
+        return all(
+            subprocess.run(c, capture_output=True, timeout=10).returncode == 0 for c in checks
+        )
     except OSError, subprocess.TimeoutExpired:
         return False
 
 
 pytestmark = [
     pytest.mark.docker,
-    pytest.mark.skipif(not _daemon(), reason="needs a running docker daemon"),
+    pytest.mark.skipif(not _ready(), reason="needs docker and a built sandbox image"),
 ]
 
 
@@ -68,18 +74,28 @@ def test_real_docker_sandbox_full_smoke(monkeypatch):
     async def cleanup():
         await ws_api.service.purge(owner)
 
+    @contextlib.asynccontextmanager
+    async def awake():
+        """An idle sandbox is stopped as soon as a command ends: hold it up for direct checks."""
+        await ws_api.service.enter(owner, "main")
+        try:
+            yield
+        finally:
+            await ws_api.service.leave(owner, "main")
+
     try:
         # 1. Start container, confirm HOME=/root and nixws-agent availability.
-        asyncio.run(sandbox.start(owner, "main"))
-        home = asyncio.run(ws_api.service.execute(owner, "main", ["printenv", "HOME"])).strip()
-        assert home == "/root"
-        assert asyncio.run(sandbox.has_agent(owner, "main")) is True
-        ping = asyncio.run(ws_api.service.agent(owner, "main", {"op": "ping"}))
-        assert ping and ping["ok"] is True
-        assert ping["data"]["tmux"] is True
-        assert ping["data"]["jq"] is True
-        assert ping["data"]["statix"] is True
-        assert ping["data"]["deadnix"] is True
+        async def first_contact():
+            async with awake():
+                home = await ws_api.service.execute(owner, "main", ["printenv", "HOME"])
+                assert home.strip() == "/root"
+                assert await sandbox.has_agent(owner, "main") is True
+                ping = await ws_api.service.agent(owner, "main", {"op": "ping"})
+                assert ping and ping["ok"] is True
+                for tool in ("tmux", "jq", "statix", "deadnix"):
+                    assert ping["data"][tool] is True, tool
+
+        asyncio.run(first_contact())
 
         # 2. Cold Bash cell persistence across stop/start.
         runner = CellRunner(ws_api.service, owner, "persist-nb")
@@ -95,24 +111,26 @@ def test_real_docker_sandbox_full_smoke(monkeypatch):
 
         # 3. Live cell abort kills the in-container process group.
         async def abort_check():
-            seen = []
-            started = asyncio.Event()
+            # held up throughout, or stopping the idle container would end the cell by itself
+            async with awake():
+                seen = []
+                started = asyncio.Event()
 
-            def emit(stream, text):
-                seen.append((stream, text))
-                started.set()
+                def emit(stream, text):
+                    seen.append((stream, text))
+                    started.set()
 
-            req = RunRequest("echo live; sleep 5; touch /root/should-not-exist", CellKind.BASH)
-            task = asyncio.create_task(runner.run_live(req, Limits(30, 10000), emit))
-            await asyncio.wait_for(started.wait(), 15)
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-            await asyncio.sleep(5.5)
-            check = await sandbox.agent(
-                owner, "main", {"op": "file-read", "path": "should-not-exist"}
-            )
-            assert check and check["ok"] is False
+                req = RunRequest("echo live; sleep 5; touch /root/should-not-exist", CellKind.BASH)
+                task = asyncio.create_task(runner.run_live(req, Limits(30, 10000), emit))
+                await asyncio.wait_for(started.wait(), 15)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+                await asyncio.sleep(5.5)
+                check = await sandbox.agent(
+                    owner, "main", {"op": "file-read", "path": "should-not-exist"}
+                )
+                assert check and check["ok"] is False
 
         asyncio.run(abort_check())
 
